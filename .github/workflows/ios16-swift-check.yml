@@ -8,8 +8,8 @@ on:
     branches:
       - ios16-compat
     paths:
-      - 'platforms/ios/app/src/main/swift/**'
-      - 'platforms/ios/app/src/main/cpp/**'
+      - 'platforms/ios/Swift/**'
+      - 'platforms/ios/Bridge/**'
       - '.github/workflows/ios16-swift-check.yml'
   workflow_dispatch:
 
@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Type-check Swift for iOS 16.0
-        working-directory: platforms/ios/app/src/main
+        working-directory: platforms/ios
         run: |
           set -o pipefail
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
@@ -32,10 +32,10 @@ jobs:
             -wmo \
             -target arm64-apple-ios16.0 \
             -sdk "$SDK" \
-            -import-objc-header cpp/ARMSX2-Bridging-Header.h \
-            -I cpp \
+            -import-objc-header Bridge/ARMSX2-Bridging-Header.h \
+            -I Bridge \
             -module-name ARMSX2iOS \
-            $(find swift -name '*.swift' | sort) > "$RUNNER_TEMP/swift-check.log" 2>&1
+            $(find Swift -name '*.swift' | sort) > "$RUNNER_TEMP/swift-check.log" 2>&1
 
       # The runner's log is not reachable from every tool, so also publish it to the
       # ci-logs branch where it can be read with a plain git fetch.
@@ -45,7 +45,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/logs" && cd "$RUNNER_TEMP/logs"
           git init -q && git checkout -q -b ci-logs
           cp "$RUNNER_TEMP/swift-check.log" swift-check.log
-          grep -E "error:" swift-check.log | sed -E 's#^.*/swift/##' | sort | uniq > swift-errors.txt || true
+          grep -E "error:" swift-check.log | sed -E 's#^.*/Swift/##' | sort | uniq > swift-errors.txt || true
           echo "${GITHUB_SHA}" > commit.txt
           git add -A && git -c user.name=ci -c user.email=ci@example.invalid commit -q -m "swift-check log for ${GITHUB_SHA}"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-logs:ci-logs-swift

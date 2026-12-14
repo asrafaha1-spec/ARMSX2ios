@@ -46,20 +46,28 @@ jobs:
       - name: Install Rust iOS target
         run: rustup target add aarch64-apple-ios
 
+      - name: Install Ninja
+        run: brew install ninja
+
+      # The core (PCSX2 and its libraries) is built separately and with the same iOS 16.0
+      # deployment target as the app (ARMSX2_IOS_DEPLOYMENT_TARGET in platforms/ios/CMakeLists.txt).
+      - name: Build the core (iOS 16.0 deployment target)
+        run: platforms/ios/scripts/build-ios-core.sh device
+
       - name: Configure (CMake, Xcode generator, device SDK, no signing)
-        working-directory: platforms/ios/app/src/main/cpp
+        working-directory: platforms/ios
         run: >
-          cmake -G Xcode -B build
+          cmake -G Xcode -B build/device
           -DCMAKE_SYSTEM_NAME=iOS
           -DCMAKE_OSX_ARCHITECTURES=arm64
           -DARMSX2_REAL_DEVICE=ON
           -DARMSX2_IOS_DEPLOYMENT_TARGET=16.0
 
       - name: Build
-        working-directory: platforms/ios/app/src/main/cpp
+        working-directory: platforms/ios
         run: >
           set -o pipefail;
-          cmake --build build --config Release
+          cmake --build build/device --config Release
           -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO 2>&1 | tee "$RUNNER_TEMP/build.log"
 
       - name: Publish log to ci-logs branch
@@ -74,9 +82,9 @@ jobs:
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-logs:ci-logs-build
 
       - name: Check the deployment target of the built app
-        working-directory: platforms/ios/app/src/main/cpp
+        working-directory: platforms/ios
         run: |
-          APP_PATH=$(find build -name "ARMSX2iOS.app" -type d | head -1)
+          APP_PATH=$(find build/device -name "ARMSX2iOS.app" -type d | head -1)
           [ -n "$APP_PATH" ] || { echo "::error::ARMSX2iOS.app not found"; exit 1; }
           /usr/libexec/PlistBuddy -c "Print :MinimumOSVersion" "$APP_PATH/Info.plist"
           vtool -show-build "$APP_PATH/ARMSX2iOS" | grep -E "minos|platform"
@@ -85,19 +93,19 @@ jobs:
       # std::to_chars overloads; importing either makes dyld refuse to launch the app. The
       # LibcxxCompat.cpp shim defines them in the binary, so they must not be undefined imports.
       - name: Check no iOS 16-missing libc++ symbols are imported
-        working-directory: platforms/ios/app/src/main/cpp
+        working-directory: platforms/ios
         run: |
-          APP_PATH=$(find build -name "ARMSX2iOS.app" -type d | head -1)
+          APP_PATH=$(find build/device -name "ARMSX2iOS.app" -type d | head -1)
           if nm -u "$APP_PATH/ARMSX2iOS" | grep -E "__libcpp_verbose_abort|8to_chars"; then
             echo "::error::Binary imports libc++ symbols missing from iOS 16.0-16.3"; exit 1
           fi
 
       - name: Package unsigned .ipa
-        working-directory: platforms/ios/app/src/main/cpp
+        working-directory: platforms/ios
         run: |
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-8)
           IPA_NAME="ARMSX2-iOS16-${SHORT_SHA}.ipa"
-          APP_PATH=$(find build -name "ARMSX2iOS.app" -type d | head -1)
+          APP_PATH=$(find build/device -name "ARMSX2iOS.app" -type d | head -1)
           STAGING=$(mktemp -d)
           mkdir -p "$STAGING/Payload"
           cp -R "$APP_PATH" "$STAGING/Payload/"
