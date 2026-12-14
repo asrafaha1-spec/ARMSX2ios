@@ -4,6 +4,7 @@
 #pragma once
 
 #include "EeFpuFormat.h"
+#include "IopThread/IopThreadMode.h"
 
 #include "common/Pcsx2Defs.h"
 
@@ -366,6 +367,12 @@ static __fi void fpuRegsFromWire(const fpuRegistersWire& wire)
 
 extern bool eeEventTestIsActive;
 
+// Set when the EE's clock was jumped to its next event because the guest was waiting: the recompiler's wait loop and timeout
+// loop skips (SetBranchImm, recSkipTimeoutLoop) and the interpreter's wait loop skip. The bits are IopThread::FastForward
+// (IopThreadMode.h). The skip writes it and the next event test, which is the one the jump ends in, takes it (reads and clears
+// it). The IOP thread's late-reply statistics use it to know the EE was idle (IopThread::Thread::NoteEventTest).
+extern u8 eeFastForwardKind;
+
 void intUpdateCPUCycles();
 void intEventTest();
 void intSetBranch();
@@ -373,6 +380,12 @@ void intSetBranch();
 // This is a special form of the interpreter's doBranch that is run from various
 // parts of the Recs (namely COP0's branch codes and stuff).
 void intDoBranch(u32 target);
+
+// The interpreter's issue-model path (R5900IssueModel.h) ends: charge its exit
+// and start a new one. A branch-likely not taken leaves before its delay slot;
+// an exception or ERET leaves without a branch.
+void intIssueLikelyNotTaken();
+void intIssuePathBreak();
 
 // Interpret a single instruction at cpuRegs.pc (recompiler per-opcode fallback).
 // See the implementation in Interpreter.cpp for the contract.
@@ -498,11 +511,37 @@ extern int  cpuTestCycle( u64 startCycle, s32 delta );
 extern void cpuSetEvent();
 extern int cpuGetCycles(int interrupt);
 
-extern void _cpuEventTest_Shared();		// for internal use by the Dynarecs and Ints inside R5900:
+// The shared event test, compiled once per IOP thread mode; the mode only changes how the IOP's
+// slice is run. The instance is chosen where the CPU provider is reset (the JIT's dispatcher is
+// generated for it, the interpreter's pointer is set with it), so the Off instance has no test
+// of the mode in it.
+template <IopThreadMode M>
+extern void _cpuEventTest_Shared();
+
+// The Off instance under the original name, for the Dynarecs and Ints inside R5900. The x86
+// recompilers call it (x86 resolves every IOP thread mode to Off); the ARM64 JIT and interpreter
+// call the instance for the mode in effect. Inline, so no second copy of the event test is built
+// where nothing calls it.
+inline void _cpuEventTest_Shared()
+{
+	_cpuEventTest_Shared<IopThreadMode::Off>();
+}
+
+using CpuEventTestFn = void (*)();
+CpuEventTestFn cpuEventTestFor(IopThreadMode mode);
+
+/// The interpreter's event test calls this. It is the instance for the mode in effect; the IOP
+/// thread code sets it together with the mode.
+extern CpuEventTestFn g_intEventTestShared;
+
+/// What the IOP does with a slice once the EE has settled its books: its CPU runs the budget if it
+/// has work, then its event test. In Lockstep the IOP thread runs this while the EE waits.
+void iopRunSliceOnIopThread();
 
 extern void cpuTestINTCInts();
 extern void cpuTestDMACInts();
 extern void cpuTestTIMRInts();
+extern void cpuTestIntsAfterStatusChange();
 
 // breakpoint code shared between interpreter and recompiler
 int isMemcheckNeeded(u32 pc);

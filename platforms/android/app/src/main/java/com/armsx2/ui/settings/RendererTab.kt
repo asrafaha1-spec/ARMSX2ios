@@ -46,9 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kr.co.iefriends.pcsx2.NativeApp
-import java.io.BufferedInputStream
 import java.io.File
-import java.util.zip.ZipInputStream
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -114,15 +112,15 @@ fun RendererTab(state: MutableState<Settings>) {
             // one, so the control lives with the driver rather than buried lower in the tab.
             ClearShaderCacheRow()
             SettingsDivider()
-            // GS Multi-threading (the GS front/back thread split), placed right under the
-            // renderer/driver picker. Off (0, the default) = single-threaded GS; on (any
-            // other value; written as 1, older builds wrote 3) = GS rendering on a second
-            // thread. Restart-required (in RestartOptionsAreEqual); native-lib snapshots the
-            // field across a live apply, so it only takes effect on the next game boot.
+            // GS multi-threading (the GS front/back thread split). 0 (the default) = single-threaded
+            // GS; any other value (written as 1) = GS rendering on a second thread. Restart-required
+            // (in RestartOptionsAreEqual): native-lib snapshots the field across a live apply, so it
+            // only takes effect on the next game boot.
             ToggleRow(
                 str("renderer.gsBackThread.label"),
                 s.display.gsBackThreadMode != 0,
                 description = str("renderer.gsBackThread.description"),
+                field = "gsBackThreadMode",
             ) {
                 apply(s.copy(display = s.display.copy(gsBackThreadMode = if (it) 1 else 0)))
             }
@@ -159,6 +157,7 @@ fun RendererTab(state: MutableState<Settings>) {
                         if (abs(s.output.upscaleFloat - mult) >= 0.01f) apply(s.copy(output = s.output.copy(upscaleFloat = mult)))
                     }
                 },
+                field = "upscaleFloat",
             )
             // Custom resolution scale, as a PERCENTAGE of native — the Dolphin-style numeric
             // control people ask for when a preset step is too coarse. The GS multiplier is a
@@ -174,6 +173,7 @@ fun RendererTab(state: MutableState<Settings>) {
                     valueFormatter = { "$it%" },
                     onReset = { apply(s.copy(output = s.output.copy(upscaleFloat = 1.0f))) },
                     onChange = { pct -> apply(s.copy(output = s.output.copy(upscaleFloat = pct / 100f))) },
+                    field = "upscaleFloat",
                 )
             }
             // Texture packs, right under the resolution they are usually paired with. They were a
@@ -186,6 +186,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.loadTexturePacks.label"),
                 s.graphics.loadTextureReplacements,
                 description = str("renderer.loadTexturePacks.description"),
+                field = "loadTextureReplacements",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(loadTextureReplacements = it)))
             }
@@ -194,6 +195,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.asyncTextureLoading.label"),
                 s.graphics.loadTextureReplacementsAsync,
                 description = str("renderer.asyncTextureLoading.description"),
+                field = "loadTextureReplacementsAsync",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(loadTextureReplacementsAsync = it)))
             }
@@ -202,6 +204,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.precacheTexturePacks.label"),
                 s.graphics.precacheTextureReplacements,
                 description = str("renderer.precacheTexturePacks.description"),
+                field = "precacheTextureReplacements",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(precacheTextureReplacements = it)))
             }
@@ -218,6 +221,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = s.graphics.textureUpscale.coerceIn(0, 2),
                 description = str("renderer.textureUpscale.description"),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(textureUpscale = it))) },
+                field = "textureUpscale",
             )
             SettingsDivider()
             TexturePackImportRow()
@@ -226,6 +230,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.dumpReplaceableTextures.label"),
                 s.graphics.dumpReplaceableTextures,
                 description = str("renderer.dumpReplaceableTextures.description"),
+                field = "dumpReplaceableTextures",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(dumpReplaceableTextures = it)))
             }
@@ -234,6 +239,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.texturePackOsd.label"),
                 s.graphics.osdShowTextureReplacements,
                 description = str("renderer.texturePackOsd.description"),
+                field = "osdShowTextureReplacements",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(osdShowTextureReplacements = it)))
             }
@@ -247,6 +253,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = s.output.aspectRatio.coerceIn(0, 8),
                 description = str("renderer.displayMode.description"),
                 onChange = { apply(s.copy(output = s.output.copy(aspectRatio = it))) },
+                field = "aspectRatio",
             )
             // Only meaningful for Custom (8), so it stays hidden otherwise rather than sitting there
             // inert. Shown when EITHER the main aspect or the FMV override is Custom, since the FMV
@@ -266,6 +273,7 @@ fun RendererTab(state: MutableState<Settings>) {
                         "%.2f  (%.1f:9)".format(r, r * 9f)
                     },
                     onChange = { apply(s.copy(output = s.output.copy(customAspectRatio = it / 100f))) },
+                    field = "customAspectRatio",
                 )
             }
             SettingsDivider()
@@ -277,6 +285,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = s.output.fmvAspectRatio.coerceIn(0, 8),
                 description = str("renderer.fmvAspect.description"),
                 onChange = { apply(s.copy(output = s.output.copy(fmvAspectRatio = it))) },
+                field = "fmvAspectRatio",
             )
             SettingsDivider()
             // Emulation Screen Orientation — Android activity orientation, now scope-aware
@@ -296,6 +305,7 @@ fun RendererTab(state: MutableState<Settings>) {
                     apply(s.copy(output = s.output.copy(orientation = it)))
                     MainActivityRuntime.instance?.applyEmulationOrientation()
                 },
+                field = "orientation",
             )
             SettingsDivider()
             // GitHub #375: where the render sits in a PORTRAIT window. Top (default) frees the
@@ -307,6 +317,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = if (s.output.portraitRenderTop) 0 else 1,
                 description = str("renderer.portraitPosition.description"),
                 onChange = { apply(s.copy(output = s.output.copy(portraitRenderTop = it == 0))) },
+                field = "portraitRenderTop",
             )
             SettingsDivider()
             // Where the render sits in a LANDSCAPE window. Center is the default; Top suits
@@ -318,7 +329,53 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = if (s.output.landscapeRenderTop) 1 else 0,
                 description = str("renderer.landscapePosition.description"),
                 onChange = { apply(s.copy(output = s.output.copy(landscapeRenderTop = it == 1))) },
+                field = "landscapeRenderTop",
             )
+            SettingsDivider()
+            // Side-by-side VR for phone headsets: the game drawn once in each half of the screen.
+            // Live via NativeApp.setSideBySideVR (through applyTo). The sliders only move the two
+            // pictures, so they show only while it is on.
+            ToggleRow(
+                str("renderer.vr.label"),
+                s.output.vrSideBySide,
+                description = str("renderer.vr.description"),
+                field = "vrSideBySide",
+            ) {
+                apply(s.copy(output = s.output.copy(vrSideBySide = it)))
+            }
+            if (s.output.vrSideBySide) {
+                IntSliderRow(
+                    label = str("renderer.vr.size"),
+                    value = s.output.vrSize,
+                    min = 30,
+                    max = 100,
+                    description = str("renderer.vr.size.description"),
+                    valueFormatter = { "${it}%" },
+                    onReset = { apply(s.copy(output = s.output.copy(vrSize = 80))) },
+                    field = "vrSize",
+                    onChange = { apply(s.copy(output = s.output.copy(vrSize = it))) },
+                )
+                IntSliderRow(
+                    label = str("renderer.vr.distance"),
+                    value = s.output.vrDistance,
+                    min = -100,
+                    max = 100,
+                    description = str("renderer.vr.distance.description"),
+                    onReset = { apply(s.copy(output = s.output.copy(vrDistance = 0))) },
+                    field = "vrDistance",
+                    onChange = { apply(s.copy(output = s.output.copy(vrDistance = it))) },
+                )
+                IntSliderRow(
+                    label = str("renderer.vr.height"),
+                    value = s.output.vrHeight,
+                    min = -100,
+                    max = 100,
+                    description = str("renderer.vr.height.description"),
+                    onReset = { apply(s.copy(output = s.output.copy(vrHeight = 0))) },
+                    field = "vrHeight",
+                    onChange = { apply(s.copy(output = s.output.copy(vrHeight = it))) },
+                )
+            }
             SettingsDivider()
             // Auto Progressive Scan — holds Triangle+Cross through boot, the combo some titles
             // probe to offer 480p progressive. Takes effect on the next boot (it is a boot-time
@@ -327,6 +384,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.autoProgressive.label"),
                 s.output.autoProgressiveScan,
                 description = str("renderer.autoProgressive.description"),
+                field = "autoProgressiveScan",
             ) {
                 apply(s.copy(output = s.output.copy(autoProgressiveScan = it)))
             }
@@ -341,6 +399,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 columns = 5,
                 description = str("renderer.deinterlacing.description"),
                 onChange = { apply(s.copy(output = s.output.copy(deinterlaceMode = it))) },
+                field = "deinterlaceMode",
             )
         }
         SettingsDivider()
@@ -351,6 +410,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = s.graphics.textureFiltering.coerceIn(0, 3),
                 description = str("renderer.textureFiltering.description"),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(textureFiltering = it))) },
+                field = "textureFiltering",
             )
             SettingsDivider()
             SegmentedRow(
@@ -359,6 +419,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = s.graphics.texturePreloading.coerceIn(0, 2),
                 description = str("renderer.texturePreloading.description"),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(texturePreloading = it))) },
+                field = "texturePreloading",
             )
             SettingsDivider()
             SegmentedGridRow(
@@ -371,6 +432,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 columns = 3,
                 description = str("renderer.hardwareDownloadMode.description"),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(hardwareDownloadMode = it))) },
+                field = "hardwareDownloadMode",
             )
         }
         SettingsDivider()
@@ -381,6 +443,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = s.graphics.displayBilinear.coerceIn(0, 2),
                 description = str("renderer.displayFilter.description"),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(displayBilinear = it))) },
+                field = "displayBilinear",
             )
             SettingsDivider()
             SegmentedGridRow(
@@ -390,12 +453,14 @@ fun RendererTab(state: MutableState<Settings>) {
                 columns = 4,
                 description = str("renderer.tvShader.description"),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(tvShader = it))) },
+                field = "tvShader",
             )
             SettingsDivider()
             ToggleRow(
                 "VSync",
                 s.display.vsyncEnable,
                 description = str("renderer.vsync.description"),
+                field = "vsyncEnable",
             ) {
                 apply(s.copy(display = s.display.copy(vsyncEnable = it)))
             }
@@ -404,6 +469,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.shadeboost.label"),
                 s.graphics.shadeBoost,
                 description = str("renderer.shadeboost.description"),
+                field = "shadeBoost",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(shadeBoost = it)))
             }
@@ -417,6 +483,7 @@ fun RendererTab(state: MutableState<Settings>) {
                     description = str("renderer.shadeboost.fiftyIsNormal"),
                     valueFormatter = { "$it%" },
                     onChange = { apply(s.copy(graphics = s.graphics.copy(shadeBoostBrightness = it))) },
+                    field = "shadeBoostBrightness",
                 )
                 SettingsDivider()
                 IntSliderRow(
@@ -427,6 +494,7 @@ fun RendererTab(state: MutableState<Settings>) {
                     description = str("renderer.shadeboost.fiftyIsNormal"),
                     valueFormatter = { "$it%" },
                     onChange = { apply(s.copy(graphics = s.graphics.copy(shadeBoostContrast = it))) },
+                    field = "shadeBoostContrast",
                 )
                 SettingsDivider()
                 IntSliderRow(
@@ -437,6 +505,7 @@ fun RendererTab(state: MutableState<Settings>) {
                     description = str("renderer.shadeboost.fiftyIsNormal"),
                     valueFormatter = { "$it%" },
                     onChange = { apply(s.copy(graphics = s.graphics.copy(shadeBoostSaturation = it))) },
+                    field = "shadeBoostSaturation",
                 )
                 SettingsDivider()
                 IntSliderRow(
@@ -447,6 +516,7 @@ fun RendererTab(state: MutableState<Settings>) {
                     description = str("renderer.shadeboost.fiftyIsNormal"),
                     valueFormatter = { "$it%" },
                     onChange = { apply(s.copy(graphics = s.graphics.copy(shadeBoostGamma = it))) },
+                    field = "shadeBoostGamma",
                 )
             }
             SettingsDivider()
@@ -454,6 +524,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.fxaa.label"),
                 s.graphics.fxaa,
                 description = str("renderer.fxaa.description"),
+                field = "fxaa",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(fxaa = it)))
             }
@@ -473,6 +544,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 options = listOf(str("common.off"), "FSR 1", "SGSR", "SGSR Edge"),
                 selectedIndex = upscalerValues.indexOf(s.graphics.upscaler).coerceAtLeast(0),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(upscaler = upscalerValues[it]))) },
+                field = "upscaler",
             )
             // One slider per upscaler, not one shared. They are never both on screen, and the
             // ranges genuinely differ: FSR1's RCAS is natively 0..100, SGSR's edge sharpness is
@@ -488,6 +560,7 @@ fun RendererTab(state: MutableState<Settings>) {
                         max = 200,
                         valueFormatter = { "$it%" },
                         onChange = { apply(s.copy(graphics = s.graphics.copy(sgsrSharpness = it))) },
+                        field = "sgsrSharpness",
                     )
                 } else {
                     IntSliderRow(
@@ -497,6 +570,7 @@ fun RendererTab(state: MutableState<Settings>) {
                         max = 100,
                         valueFormatter = { "$it%" },
                         onChange = { apply(s.copy(graphics = s.graphics.copy(fsrSharpness = it))) },
+                        field = "fsrSharpness",
                     )
                 }
             }
@@ -512,6 +586,7 @@ fun RendererTab(state: MutableState<Settings>) {
                     selectedIndex = s.graphics.casMode.coerceIn(0, 2),
                     description = str("renderer.cas.description"),
                     onChange = { apply(s.copy(graphics = s.graphics.copy(casMode = it))) },
+                    field = "casMode",
                 )
                 if (s.graphics.casMode != 0) {
                     SettingsDivider()
@@ -522,6 +597,7 @@ fun RendererTab(state: MutableState<Settings>) {
                         max = 100,
                         valueFormatter = { "$it%" },
                         onChange = { apply(s.copy(graphics = s.graphics.copy(casSharpness = it))) },
+                        field = "casSharpness",
                     )
                 }
             }
@@ -561,6 +637,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = s.graphics.accurateBlendingUnit.coerceIn(0, 5),
                 description = str("renderer.blendingAccuracy.description"),
                 onChange = { apply(s.copy(graphics = s.graphics.copy(accurateBlendingUnit = it))) },
+                field = "accurateBlendingUnit",
             )
             // Blending-accuracy companion features (match upstream's grouping under
             // Blending Accuracy). ROV + Accurate Alpha Test apply live; AA1 needs a
@@ -570,6 +647,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.rov.label"),
                 s.display.hwRov,
                 description = str("renderer.rov.description"),
+                field = "hwRov",
             ) {
                 apply(s.copy(display = s.display.copy(hwRov = it)))
             }
@@ -580,6 +658,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.coalesceRenderPasses.label"),
                 s.display.coalesceRenderPasses,
                 description = str("renderer.coalesceRenderPasses.description"),
+                field = "coalesceRenderPasses",
             ) {
                 apply(s.copy(display = s.display.copy(coalesceRenderPasses = it)))
             }
@@ -591,6 +670,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.forceMaliFbFetch.label"),
                 s.display.forceMaliFbFetch,
                 description = str("renderer.forceMaliFbFetch.description"),
+                field = "forceMaliFbFetch",
             ) {
                 apply(s.copy(display = s.display.copy(forceMaliFbFetch = it)))
             }
@@ -601,6 +681,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.accurateAlphaTest.label"),
                 s.display.hwAccurateAlphaTest,
                 description = str("renderer.accurateAlphaTest.description"),
+                field = "hwAccurateAlphaTest",
             ) {
                 apply(s.copy(display = s.display.copy(hwAccurateAlphaTest = it)))
             }
@@ -609,6 +690,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.hwAa1.label"),
                 s.display.hwAa1,
                 description = str("renderer.hwAa1.description"),
+                field = "hwAa1",
             ) {
                 apply(s.copy(display = s.display.copy(hwAa1 = it)))
             }
@@ -619,6 +701,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 str("renderer.hwMipmapping.label"),
                 s.graphics.hwMipmap,
                 description = str("renderer.hwMipmapping.description"),
+                field = "hwMipmap",
             ) {
                 apply(s.copy(graphics = s.graphics.copy(hwMipmap = it)))
             }
@@ -632,6 +715,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = triIdx,
                 description = str("renderer.trilinear.description"),
                 onChange = { apply(s.copy(hwFixes = s.hwFixes.copy(triFilter = it - 1))) },
+                field = "triFilter",
             )
             SettingsDivider()
             val anisoLabels = listOf("Off", "2x", "4x", "8x", "16x")
@@ -643,6 +727,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 selectedIndex = anisoIdx,
                 description = str("renderer.anisotropic.description"),
                 onChange = { apply(s.copy(hwFixes = s.hwFixes.copy(maxAnisotropy = anisoVals[it]))) },
+                field = "maxAnisotropy",
             )
             SettingsDivider()
             // GPU profile override. Auto resolves at device init via
@@ -664,6 +749,7 @@ fun RendererTab(state: MutableState<Settings>) {
                 onChange = {
                     apply(s.copy(hwFixes = s.hwFixes.copy(gpuProfile = it)))
                 },
+                field = "gpuProfile",
             )
             // Here rather than among the texture pack rows, where it used to sit: a GS dump is a
             // renderer bug report. The in-game menu's Session page has the one-tap version.
@@ -777,7 +863,6 @@ private fun TexturePackImportRow() {
                 )
             }
         }
-        // .zip import — extracts the archive into the same per-game replacements folder.
         Box(
             Modifier
                 .fillMaxWidth()
@@ -1058,9 +1143,10 @@ private fun ClearShaderCacheRow() {
 }
 
 /** Delete the on-disk compiled shader/pipeline caches: every renderer's files, their debug
- *  variants, the per-game pipeline key lists, the frame-generation SPIR-V and any temporary file a
- *  killed write left behind. They rebuild on the next renderer init. Same set as the core's
- *  GSCacheFile::DeleteAll. Returns how many files were removed. */
+ *  variants, the per-game shader packs (gs_packs/), the pipeline key lists of older builds, the
+ *  frame-generation SPIR-V and any temporary file a killed write left behind. They rebuild on the
+ *  next renderer init. Same set as the core's GSCacheFile::DeleteAll. Returns how many files were
+ *  removed. */
 private fun clearShaderCache(cacheDir: File): Int {
     val prefixes = listOf("vulkan_shaders", "vulkan_pipelines", "gl_programs", "lsfg_spirv")
     var removed = 0
@@ -1068,8 +1154,14 @@ private fun clearShaderCache(cacheDir: File): Int {
         if (f.isFile && prefixes.any { f.name.startsWith(it) } && runCatching { f.delete() }.getOrDefault(false))
             removed++
     }
-    File(cacheDir, "vulkan_pipeline_keys").listFiles()?.forEach { f ->
-        if (runCatching { f.delete() }.getOrDefault(false)) removed++
+    for (dir in listOf("vulkan_pipeline_keys", "gs_packs")) {
+        File(cacheDir, dir).walkBottomUp().forEach { f ->
+            if (f.isFile) {
+                if (runCatching { f.delete() }.getOrDefault(false)) removed++
+            } else {
+                runCatching { f.delete() }
+            }
+        }
     }
     return removed
 }
@@ -1086,8 +1178,11 @@ private fun GsDumpCaptureRow() {
                 if (MainActivityRuntime.eState.value == com.armsx2.EmuState.STOPPED) {
                     Toast.makeText(context, I18n.get("renderer.gsDump.startGameFirst"), Toast.LENGTH_LONG).show()
                 } else {
-                    runCatching { NativeApp.captureGsDump(1) }
-                    Toast.makeText(context, I18n.get("renderer.gsDump.queued"), Toast.LENGTH_LONG).show()
+                    // The same choice as the pause menu's: keep the dump, or send it with a report.
+                    com.armsx2.ui.bugreport.askGsDumpChoice {
+                        runCatching { NativeApp.captureGsDump(1) }
+                        Toast.makeText(context, I18n.get("renderer.gsDump.queued"), Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             .padding(horizontal = 6.dp, vertical = 5.dp),
@@ -1130,39 +1225,11 @@ private fun importTexturePack(context: Context, uri: Uri, serial: String): Int {
     return copyDocumentTree(context, source, dest)
 }
 
-/** Extract a picked .zip of replacement textures into textures/<serial>/replacements,
- *  preserving the archive's internal folder structure. The native loader scans that
- *  directory RECURSIVELY and matches by hash filename, so a pack that nests its files
- *  (e.g. under its own "replacements/" or a pack-name folder) still resolves. Guards
- *  against Zip-Slip path traversal by rejecting any entry that escapes the dest dir. */
-private fun importTexturePackZip(context: Context, zipUri: Uri, serial: String): Int {
-    val dest = File(MainActivityRuntime.assetCopyRoot(context), "textures/$serial/replacements")
-    if (!dest.exists() && !dest.mkdirs())
-        return -1
-    val destCanon = dest.canonicalPath
-    var copied = 0
-    context.contentResolver.openInputStream(zipUri)?.use { raw ->
-        ZipInputStream(BufferedInputStream(raw)).use { zin ->
-            while (true) {
-                val e = zin.nextEntry ?: break
-                if (!e.isDirectory) {
-                    val rel = e.name.replace('\\', '/').trimStart('/')
-                    val out = File(dest, rel)
-                    // Zip-Slip guard: the resolved path must stay inside dest.
-                    val outCanon = out.canonicalPath
-                    if (outCanon == destCanon || outCanon.startsWith(destCanon + File.separator)) {
-                        out.parentFile?.mkdirs()
-                        // Per-entry guard: a mid-copy failure deletes that partial file
-                        // and lets the remaining entries still import.
-                        val ok = runCatching { out.outputStream().use { zin.copyTo(it) } }.isSuccess
-                        if (ok) copied++ else out.delete()
-                    }
-                }
-                zin.closeEntry()
-            }
-        }
-    } ?: return -1
-    return copied
+/** Installs a picked .zip or .tar.zst pack into textures/<serial>/replacements through
+ *  [com.armsx2.TexturePackInstaller.installLocal]. Returns the texture count, or -1. */
+private fun importTexturePackZip(context: Context, uri: Uri, serial: String): Int {
+    val outcome = com.armsx2.TexturePackInstaller.installLocal(context, uri, serial, onProgress = {}, isCancelled = { false })
+    return if (outcome.ok) outcome.textures else -1
 }
 
 private fun copyDocumentTree(context: Context, source: DocumentFile, dest: File): Int {

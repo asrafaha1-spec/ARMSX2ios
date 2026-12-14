@@ -1,32 +1,33 @@
 // SPDX-FileCopyrightText: 2026 yaps2 Dev Team
 // SPDX-License-Identifier: GPL-3.0+
 
-// Persisted-JIT VU program cache — disk round-trip gate.
+// Persisted-JIT VU program cache — the production path end to end.
 //
 // The in-process serialize → hydrate path is covered via test hooks elsewhere.
-// This file proves the PRODUCTION path end to end, through the real disk
-// cache and the real dispatcher seam:
+// This file proves the PRODUCTION path, through the real cache and the real
+// dispatcher seam:
 //
-//   compile (recording on) → mVUreset → SaveAllPrograms writes INDEX +
-//   .vuprog payload → next dispatch misses contentMap + per-PC deque →
-//   mVUsearchProg calls mVUProgCache::TryLoadProgram → payload read +
-//   HydrateProgram (episode closed/reopened around it) → program runs
-//   with ZERO block compiles and a bit-identical post-state.
+//   compile (recording on) → mVUreset → SaveAllPrograms stores the image in
+//   the open pack's table → next dispatch misses contentMap + per-PC deque →
+//   mVUsearchProg calls mVUProgCache::TryLoadProgram → HydrateProgram from
+//   RAM (episode closed/reopened around it) → program runs with ZERO block
+//   compiles and a bit-identical post-state.
 //
-// Only process death separates this from the cross-process flow — the
-// in-memory INDEX is rebuilt from disk by Init, and the payload bytes
-// travel exclusively through the filesystem (the vurunner --cache-dir
-// gate covers the true two-process case on corpus captures).
+// And the disk side: the writer puts the table in the pack, a new session
+// (ResetForTest + Init: everything but the process boundary) reads it back
+// whole, and from then on the disk is not read again. A reset, as a savestate
+// load does, brings programs back from RAM and writes nothing. Close writes
+// what is left within its deadline.
 //
-// Fail-safe gates: a corrupt payload (checksum), a missing payload file,
-// and a telemetry-only INDEX entry (recording off when saved) must all
-// degrade to a clean recompile.
+// Fail-safe gates: a refused image (another build) and a program recorded
+// with recording off degrade to a clean recompile.
 //
 // All tests drive VU0 — same thread-affinity reasoning as
 // mvu_persist_roundtrip_tests.cpp.
 
-#include "harness/VuTestHarness.h"
+#include "harness/ProgCachePackMirror.h"
 #include "harness/RecompilerTestEnvironment.h"
+#include "harness/VuTestHarness.h"
 
 #include "Config.h"
 #include "VU.h"
@@ -39,9 +40,14 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <memory>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <vector>
 
 #include <unistd.h>
@@ -57,44 +63,14 @@ inline VuOp UpperOnly(u32 upper)
 	return IBit(VuOp{VLitZero(), upper});
 }
 
-void RecursiveRm(const std::string& dir)
-{
-	if (!FileSystem::DirectoryExists(dir.c_str()))
-	{
-		::unlink(dir.c_str());
-		return;
-	}
-	FileSystem::FindResultsArray ents;
-	FileSystem::FindFiles(dir.c_str(), "*",
-		FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_HIDDEN_FILES,
-		&ents);
-	for (const auto& e : ents)
-	{
-		if (e.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY)
-			RecursiveRm(e.FileName);
-		else
-			::unlink(e.FileName.c_str());
-	}
-	::rmdir(dir.c_str());
-}
+using progcache_pack::CountRecords;
 
-// Collect every *.vuprog under `dir` (payloads live one shard level down).
-void FindPayloads(const std::string& dir, std::vector<std::string>& out)
+XXH128_hash_t HashOf(u64 n)
 {
-	if (!FileSystem::DirectoryExists(dir.c_str()))
-		return;
-	FileSystem::FindResultsArray ents;
-	FileSystem::FindFiles(dir.c_str(), "*",
-		FILESYSTEM_FIND_FILES | FILESYSTEM_FIND_FOLDERS | FILESYSTEM_FIND_HIDDEN_FILES,
-		&ents);
-	for (const auto& e : ents)
-	{
-		if (e.Attributes & FILESYSTEM_FILE_ATTRIBUTE_DIRECTORY)
-			FindPayloads(e.FileName, out);
-		else if (e.FileName.size() > 7 &&
-			e.FileName.compare(e.FileName.size() - 7, 7, ".vuprog") == 0)
-			out.push_back(e.FileName);
-	}
+	XXH128_hash_t h;
+	h.low64 = n * 0x9E3779B97F4A7C15ull + 1;
+	h.high64 = ~n;
+	return h;
 }
 
 class MvuProgCacheDisk : public ::testing::Test
@@ -118,30 +94,50 @@ protected:
 
 	void TearDown() override
 	{
-		// Free live programs while the cache is still up (the reset-side
-		// SaveAllPrograms writing into the doomed temp dir is harmless),
-		// then disable the disk cache for everything that runs after us.
+		// Free live programs while the cache is still up, then disable the cache for everything that
+		// runs after us.
 		RecompilerTestEnvironment::ResetVuBlockCache(0);
 		mVUProgCache::ResetForTest(0);
+		mVUProgCache::ResetForTest(1);
 		mVUPersist::SetRecordingEnabled(false);
 		EmuConfig.Cpu.Recompiler.EnableVUProgramCache = false;
 		EmuFolders::Cache = prev_cache_;
-		RecursiveRm(root_);
+		std::error_code ec;
+		std::filesystem::remove_all(root_, ec);
 	}
 
-	// Bring the on-disk cache up at the temp root. Deferred out of SetUp so
-	// tests can compile a genuine no-cache baseline first.
+	// Bring the cache up at the temp root. Deferred out of SetUp so tests can compile a genuine no-cache
+	// baseline first.
 	void InitDiskCache()
+	{
+		// The setting says the cache is wanted from here on: a reset closes a cache that nothing asks for
+		// (mVUreset). TearDown puts it back.
+		EmuConfig.Cpu.Recompiler.EnableVUProgramCache = true;
+		mVUProgCache::ResetForTest(0);
+		mVUProgCache::TestReinitFromLiveSentinel(0);
+		ASSERT_TRUE(mVUProgCache::GetStats(0).enabled) << "cache failed to init at " << root_;
+	}
+
+	// The next process: everything written, the table dropped, the pack read again.
+	void NewSession()
 	{
 		mVUProgCache::ResetForTest(0);
 		mVUProgCache::TestReinitFromLiveSentinel(0);
-		ASSERT_TRUE(mVUProgCache::GetStats(0).enabled)
-			<< "disk cache failed to init at " << root_;
+		mVUProgCache::TestWaitForPreload(0);
 	}
 
-	std::string vu0_root() const
+	std::string jit() const { return Path::Combine(root_, "vu_jit"); }
+	size_t Programs() const { return CountRecords(jit(), progcache_pack::kProgram); }
+	// The chunk store's records in VU1's pack that belong to the VU AOT tier, and the ones that do not.
+	size_t TierRecords() const { return CountBodies(true); }
+	size_t PlainBodies() const { return CountBodies(false); }
+	size_t CountBodies(bool tier) const
 	{
-		return Path::Combine(Path::Combine(root_, "vu_jit"), "vu0");
+		size_t n = 0;
+		for (const std::string& pack : progcache_pack::FindPacks(jit()))
+			for (const progcache_pack::Record& r : progcache_pack::ReadRecords(pack))
+				n += r.kind == progcache_pack::kBody && r.tier == tier;
+		return n;
 	}
 
 	std::string root_;
@@ -163,43 +159,63 @@ void SeedAndLoad(VuTestHarness& h)
 	h.LoadProgram(kProgram);
 }
 
+// Programs that differ only in the destination of the last op: one content hash each.
+std::vector<vu::VuOp> Variant(u32 k)
+{
+	return {
+		UpperOnly(VADD_U(mask::xyzw, vf::vf3, vf::vf1, vf::vf2)),
+		UpperOnly(VMUL_U(mask::xyzw, vf::vf4, vf::vf3, vf::vf2)),
+		UpperOnly(bits::E | VSUB_U(mask::xyzw, vf::vf5 + k, vf::vf4, vf::vf1)),
+	};
+}
+
+void SeedVariant(VuTestHarness& h, u32 k)
+{
+	h.SetVf(1, 1.5f, -2.25f, 3.0f, 0.0625f);
+	h.SetVf(2, 4.0f, 0.5f, -1.0f, 8.0f);
+	h.LoadProgram(Variant(k));
+	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
+}
+
+// Runs the program in micro memory again, as after a reset threw the compiled code away: how many blocks
+// it compiled.
+u64 RunAgain(VuTestHarness& h)
+{
+	h.LoadProgram(kProgram);
+	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
+	const u64 before = mVUPersist::GetBlockCompileCount(0);
+	h.RunJitPreserveBlockCache();
+	return mVUPersist::GetBlockCompileCount(0) - before;
+}
+
 } // namespace
 
-TEST_F(MvuProgCacheDisk, SaveThenHydrateAcrossReset)
+// A reset (what a savestate load does) stores the program in RAM, writes nothing, and the next dispatch
+// hydrates it from RAM: zero compiles, the same post-state.
+TEST_F(MvuProgCacheDisk, AResetBringsTheProgramBackFromRamAndWritesNothing)
 {
-	// 1. Genuine fresh compile, no disk cache in the loop yet.
 	VuTestHarness h(0);
 	SeedAndLoad(h);
 	h.Run();
 	h.RunJitPreserveBlockCache();
 	const VuSnapshot fresh_jit = h.JitSnapshot();
 
-	// 2. Cache up; reset writes INDEX + payload for the live program.
 	InitDiskCache();
 	RecompilerTestEnvironment::ResetVuBlockCache(0);
-
 	auto cstats = mVUProgCache::GetStats(0);
-	ASSERT_GE(cstats.payloadWrites, 1u) << "reset-side SaveAllPrograms wrote no payload";
-	std::vector<std::string> payloads;
-	FindPayloads(vu0_root(), payloads);
-	ASSERT_EQ(payloads.size(), 1u);
+	ASSERT_GE(cstats.payloadWrites, 1u) << "reset-side SaveAllPrograms stored no image";
+	EXPECT_FALSE(FileSystem::FileExists(mVUProgCache::TestPackPath(0).c_str())) << "the reset wrote to disk";
 
-	// 3. Next dispatch must hydrate from disk, not compile.
-	h.LoadProgram(kProgram);
-	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
-	const u64 compiles_before = mVUPersist::GetBlockCompileCount(0);
-	h.RunJitPreserveBlockCache();
-	EXPECT_EQ(mVUPersist::GetBlockCompileCount(0), compiles_before)
-		<< "dispatch recompiled instead of hydrating from disk";
-
+	EXPECT_EQ(RunAgain(h), 0u) << "dispatch recompiled instead of hydrating";
 	cstats = mVUProgCache::GetStats(0);
 	EXPECT_GE(cstats.payloadHits, 1u);
 	EXPECT_EQ(cstats.payloadRejects, 0u);
 	EXPECT_GE(mVUPersist::GetStats(0).programsHydrated, 1u);
+	EXPECT_EQ(cstats.recordsWritten, 0u);
 
 	const auto diffs = DiffVu(fresh_jit, h.JitSnapshot(), VuDiffMode::Strict);
 	EXPECT_TRUE(diffs.empty()) << [&] {
-		std::string s = "disk-hydrated JIT diverged from fresh JIT:\n";
+		std::string s = "hydrated JIT diverged from fresh JIT:\n";
 		for (const auto& d : diffs)
 			s += "  " + d + "\n";
 		return s;
@@ -207,7 +223,9 @@ TEST_F(MvuProgCacheDisk, SaveThenHydrateAcrossReset)
 	EXPECT_FLOAT_EQ(h.GetVfJit(3, 'x'), 5.5f);
 }
 
-TEST_F(MvuProgCacheDisk, CorruptPayloadFallsBackToRecompile)
+// The writer puts the image in the pack; the next session reads the pack once, and every later load is
+// RAM: with the file deleted, resets (savestate loads) keep bringing the program back.
+TEST_F(MvuProgCacheDisk, ANewSessionReadsThePackOnceAndKeepsItInRam)
 {
 	VuTestHarness h(0);
 	SeedAndLoad(h);
@@ -217,65 +235,31 @@ TEST_F(MvuProgCacheDisk, CorruptPayloadFallsBackToRecompile)
 
 	InitDiskCache();
 	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	mVUProgCache::TestFlush(0);
+	ASSERT_EQ(Programs(), 1u);
 
-	std::vector<std::string> payloads;
-	FindPayloads(vu0_root(), payloads);
-	ASSERT_EQ(payloads.size(), 1u);
+	NewSession();
+	auto cstats = mVUProgCache::GetStats(0);
+	EXPECT_EQ(cstats.packsLoaded, 1u);
+	EXPECT_EQ(cstats.loadedRecords, 1u);
+	ASSERT_EQ(::unlink(mVUProgCache::TestPackPath(0).c_str()), 0);
 
-	// Flip one byte past the image header — valid structure, wrong code.
-	// Only the payload checksum can catch this.
-	auto bytes = FileSystem::ReadBinaryFile(payloads[0].c_str());
-	ASSERT_TRUE(bytes.has_value());
-	ASSERT_GT(bytes->size(), 96u);
-	(*bytes)[bytes->size() - 4] ^= 0xFF;
-	ASSERT_TRUE(FileSystem::WriteBinaryFile(payloads[0].c_str(), bytes->data(), bytes->size()));
-
-	h.LoadProgram(kProgram);
-	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
-	const u64 compiles_before = mVUPersist::GetBlockCompileCount(0);
-	h.RunJitPreserveBlockCache();
-
-	EXPECT_GT(mVUPersist::GetBlockCompileCount(0), compiles_before)
-		<< "corrupt payload should force a recompile";
-	const auto cstats = mVUProgCache::GetStats(0);
-	EXPECT_GE(cstats.payloadRejects, 1u);
-	EXPECT_EQ(cstats.payloadHits, 0u);
-
-	// Degrade, never corrupt: the recompiled run is still correct.
-	const auto diffs = DiffVu(fresh_jit, h.JitSnapshot(), VuDiffMode::Strict);
-	EXPECT_TRUE(diffs.empty());
+	for (int reset = 0; reset < 3; reset++)
+	{
+		EXPECT_EQ(RunAgain(h), 0u) << "reset " << reset << ": the program was compiled, not served from RAM";
+		EXPECT_TRUE(DiffVu(fresh_jit, h.JitSnapshot(), VuDiffMode::Strict).empty()) << "reset " << reset;
+		RecompilerTestEnvironment::ResetVuBlockCache(0);
+	}
+	cstats = mVUProgCache::GetStats(0);
+	EXPECT_EQ(cstats.payloadHits, 3u);
+	EXPECT_EQ(cstats.payloadWrites, 0u) << "an unchanged hydrated program was stored again";
+	EXPECT_EQ(cstats.packsLoaded, 1u);
 }
 
-TEST_F(MvuProgCacheDisk, MissingPayloadFallsBackToRecompile)
+TEST_F(MvuProgCacheDisk, RecordingDisabledStoresNothing)
 {
-	VuTestHarness h(0);
-	SeedAndLoad(h);
-	h.Run();
-	h.RunJitPreserveBlockCache();
-
-	InitDiskCache();
-	RecompilerTestEnvironment::ResetVuBlockCache(0);
-
-	std::vector<std::string> payloads;
-	FindPayloads(vu0_root(), payloads);
-	ASSERT_EQ(payloads.size(), 1u);
-	ASSERT_EQ(::unlink(payloads[0].c_str()), 0);
-
-	h.LoadProgram(kProgram);
-	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
-	const u64 compiles_before = mVUPersist::GetBlockCompileCount(0);
-	h.RunJitPreserveBlockCache();
-
-	EXPECT_GT(mVUPersist::GetBlockCompileCount(0), compiles_before);
-	const auto cstats = mVUProgCache::GetStats(0);
-	EXPECT_GE(cstats.payloadMissing, 1u);
-	EXPECT_EQ(cstats.payloadHits, 0u);
-}
-
-TEST_F(MvuProgCacheDisk, RecordingDisabledSavesIndexOnly)
-{
-	// With recording off the INDEX keeps its telemetry role and no payload
-	// appears on disk.
+	// With recording off a program has no persist log: nothing is stored, nothing is written, and the
+	// next dispatch compiles.
 	mVUPersist::SetRecordingEnabled(false);
 
 	VuTestHarness h(0);
@@ -285,80 +269,26 @@ TEST_F(MvuProgCacheDisk, RecordingDisabledSavesIndexOnly)
 
 	InitDiskCache();
 	RecompilerTestEnvironment::ResetVuBlockCache(0);
-
 	auto cstats = mVUProgCache::GetStats(0);
-	EXPECT_GE(cstats.entries, 1u);
+	EXPECT_GE(cstats.savesAttempted, 1u);
 	EXPECT_EQ(cstats.payloadWrites, 0u);
-	std::vector<std::string> payloads;
-	FindPayloads(vu0_root(), payloads);
-	EXPECT_TRUE(payloads.empty());
+	mVUProgCache::TestFlush(0);
+	EXPECT_EQ(Programs(), 0u);
 
-	// Dispatch hits the INDEX, finds no payload, recompiles.
-	h.LoadProgram(kProgram);
-	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
-	const u64 compiles_before = mVUPersist::GetBlockCompileCount(0);
-	h.RunJitPreserveBlockCache();
-	EXPECT_GT(mVUPersist::GetBlockCompileCount(0), compiles_before);
+	EXPECT_GT(RunAgain(h), 0u);
 	cstats = mVUProgCache::GetStats(0);
-	EXPECT_GE(cstats.payloadMissing, 1u);
-}
-
-TEST_F(MvuProgCacheDisk, PreloadServesHydrationWithoutDisk)
-{
-	// Init's background preload reads payload-bearing INDEX entries into RAM
-	// so first-dispatch hydration never does file I/O on the EE/MTVU
-	// threads. Proven by force: preload, then DELETE the .vuprog from disk —
-	// hydration must still succeed, served from the preload map.
-	VuTestHarness h(0);
-	SeedAndLoad(h);
-	h.Run();
-	h.RunJitPreserveBlockCache();
-	const VuSnapshot fresh_jit = h.JitSnapshot();
-
-	InitDiskCache();
-	RecompilerTestEnvironment::ResetVuBlockCache(0);
-	ASSERT_GE(mVUProgCache::GetStats(0).payloadWrites, 1u);
-
-	// Re-init from disk: the INDEX now carries a payload-bearing entry, so
-	// this Init spawns the preload.
-	mVUProgCache::ResetForTest(0);
-	mVUProgCache::TestReinitFromLiveSentinel(0);
-	mVUProgCache::TestWaitForPreload(0);
-	auto cstats = mVUProgCache::GetStats(0);
-	ASSERT_GE(cstats.preloadedPayloads, 1u)
-		<< "Init did not preload the payload-bearing INDEX entry";
-	ASSERT_GT(cstats.preloadedBytes, 0u);
-
-	std::vector<std::string> payloads;
-	FindPayloads(vu0_root(), payloads);
-	ASSERT_EQ(payloads.size(), 1u);
-	ASSERT_EQ(::unlink(payloads[0].c_str()), 0);
-
-	h.LoadProgram(kProgram);
-	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
-	const u64 compiles_before = mVUPersist::GetBlockCompileCount(0);
-	h.RunJitPreserveBlockCache();
-	EXPECT_EQ(mVUPersist::GetBlockCompileCount(0), compiles_before)
-		<< "dispatch recompiled — preloaded payload was not served";
-
-	cstats = mVUProgCache::GetStats(0);
-	EXPECT_GE(cstats.preloadHits, 1u);
-	EXPECT_GE(cstats.payloadHits, 1u);
-	EXPECT_EQ(cstats.payloadMissing, 0u);
-	EXPECT_EQ(cstats.preloadedBytes, 0u) << "consumed buffer was not released";
-
-	const auto diffs = DiffVu(fresh_jit, h.JitSnapshot(), VuDiffMode::Strict);
-	EXPECT_TRUE(diffs.empty());
+	EXPECT_GE(cstats.misses, 1u);
+	EXPECT_EQ(cstats.payloadHits, 0u);
 }
 
 TEST_F(MvuProgCacheDisk, RecordingStateJoinsOptionsSentinel)
 {
 	// Safety property: recording changes emitted code forms
-	// (canonical movs, forced-long cond branches), so the recording state
+	// (fixed-shape MOVZ/MOVK runs for recorded addresses), so the recording state
 	// MUST be part of program identity. A cache built with recording on
 	// must never be served to a recording-off run (or vice versa) — the
-	// sentinel divergence below is what makes the VERSION handshake evict
-	// it and what keys contentHash lookups apart.
+	// sentinel divergence below is what puts them in different packs and
+	// what keys contentHash lookups apart.
 	XXH128_hash_t on{}, off{}, on_again{};
 	ASSERT_TRUE(mVUProgCache::TestGetLiveSentinel(0, &on)); // SetUp: recording on
 
@@ -377,15 +307,15 @@ TEST_F(MvuProgCacheDisk, RecordingStateJoinsOptionsSentinel)
 
 TEST_F(MvuProgCacheDisk, ConfigBoolGatesProductionInit)
 {
-	// The production seam: mVUreset must bring the disk cache up when (and
+	// The production seam: mVUreset must bring the cache up when (and
 	// only when) EmuCore/CPU/Recompiler EnableVUProgramCache is set — even
 	// though EmuFolders::Cache points at a perfectly writable directory.
 	mVUProgCache::ResetForTest(0);
 
-	ASSERT_FALSE(EmuConfig.Cpu.Recompiler.EnableVUProgramCache);
+	EmuConfig.Cpu.Recompiler.EnableVUProgramCache = false;
 	RecompilerTestEnvironment::ResetVuBlockCache(0);
 	EXPECT_FALSE(mVUProgCache::GetStats(0).initialized)
-		<< "disk cache initialized with the config bool OFF";
+		<< "cache initialized with the config bool OFF";
 
 	// As VMManager would after a settings toggle: flip the bool; the next
 	// recompiler reset activates the cache.
@@ -393,15 +323,81 @@ TEST_F(MvuProgCacheDisk, ConfigBoolGatesProductionInit)
 	RecompilerTestEnvironment::ResetVuBlockCache(0);
 	const auto stats = mVUProgCache::GetStats(0);
 	EXPECT_TRUE(stats.initialized)
-		<< "reset with the config bool ON did not initialize the disk cache";
+		<< "reset with the config bool ON did not initialize the cache";
 	EXPECT_TRUE(stats.enabled);
 }
 
-TEST_F(MvuProgCacheDisk, HydratedProgramResavesWithoutGrowth)
+TEST_F(MvuProgCacheDisk, VuAotTurnsTheCacheOn)
 {
-	// A hydrated program that runs and resets again must NOT rewrite its
-	// payload (the rebuilt persist log serializes to the same bytes) —
-	// pins the size-based growth signal that keeps reset-side saves cheap.
+	// Owner decision 2026-10-15: EnableVUAot is bound to the program cache. With it set and
+	// EnableVUProgramCache clear, the next recompiler reset (what a settings change causes) brings the
+	// cache up and starts recording, exactly as EnableVUProgramCache does; clearing it takes
+	// recording away again (the cache stays up for the session, as for the cache's own setting).
+	struct Restore
+	{
+		~Restore()
+		{
+			EmuConfig.Cpu.Recompiler.EnableVUAot = false;
+			RecompilerTestEnvironment::ResetVuBlockCache(0);
+			mVUPersist::SetTestManualRecording(true);
+		}
+	} restore;
+
+	mVUProgCache::ResetForTest(0);
+	EmuConfig.Cpu.Recompiler.EnableVUProgramCache = false;
+	ASSERT_FALSE(EmuConfig.Cpu.Recompiler.EnableVUAot);
+	EXPECT_FALSE(EmuConfig.Cpu.Recompiler.UseVUProgramCache());
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_FALSE(mVUProgCache::GetStats(0).initialized) << "cache initialized with both settings OFF";
+
+	EmuConfig.Cpu.Recompiler.EnableVUAot = true;
+	EXPECT_TRUE(EmuConfig.Cpu.Recompiler.UseVUProgramCache());
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	const auto stats = mVUProgCache::GetStats(0);
+	EXPECT_TRUE(stats.initialized) << "reset with EnableVUAot ON did not initialize the cache";
+	EXPECT_TRUE(stats.enabled);
+
+	mVUPersist::SetTestManualRecording(false);
+	mVUPersist::SetRecordingEnabled(false);
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_TRUE(mVUPersist::IsRecordingEnabled()) << "EnableVUAot on: programs are recorded for the cache";
+	EmuConfig.Cpu.Recompiler.EnableVUProgramCache = true;
+	EmuConfig.Cpu.Recompiler.EnableVUAot = false;
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_TRUE(mVUPersist::IsRecordingEnabled()) << "EnableVUProgramCache alone still records";
+	EmuConfig.Cpu.Recompiler.EnableVUProgramCache = false;
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_FALSE(mVUPersist::IsRecordingEnabled()) << "both off: recording is off";
+}
+
+TEST_F(MvuProgCacheDisk, AResetThatNoLongerWantsTheCacheClosesItAndSavesNothing)
+{
+	// The cache is up and a program is live. Both settings go off, and the reset that follows (a settings
+	// change) closes the cache instead of checkpointing into it: nothing is stored or written, and the
+	// threads are gone before anything deletes the files.
+	VuTestHarness h(0);
+	SeedAndLoad(h);
+	h.Run();
+	h.RunJitPreserveBlockCache();
+	InitDiskCache();
+	ASSERT_TRUE(mVUProgCache::GetStats(0).initialized);
+
+	EmuConfig.Cpu.Recompiler.EnableVUProgramCache = false;
+	ASSERT_FALSE(EmuConfig.Cpu.Recompiler.EnableVUAot);
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_FALSE(mVUProgCache::GetStats(0).initialized) << "the unwanted cache stayed up";
+	EXPECT_EQ(Programs(), 0u) << "the reset saved into a cache that nothing asks for";
+
+	EmuConfig.Cpu.Recompiler.EnableVUProgramCache = true;
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_TRUE(mVUProgCache::GetStats(0).initialized);
+	EXPECT_TRUE(mVUProgCache::GetStats(0).enabled);
+}
+
+TEST_F(MvuProgCacheDisk, AProgramThatGrewIsStoredAgainAndOneThatDidNotIsNot)
+{
+	// The reset-side save serializes only programs whose block graph grew since they were stored
+	// (mVUPersist::LogShape): an unchanged hydrated program costs nothing, a grown one is stored again.
 	VuTestHarness h(0);
 	SeedAndLoad(h);
 	h.Run();
@@ -409,18 +405,391 @@ TEST_F(MvuProgCacheDisk, HydratedProgramResavesWithoutGrowth)
 
 	InitDiskCache();
 	RecompilerTestEnvironment::ResetVuBlockCache(0);
-	auto cstats = mVUProgCache::GetStats(0);
-	ASSERT_EQ(cstats.payloadWrites, 1u);
+	ASSERT_EQ(mVUProgCache::GetStats(0).payloadWrites, 1u);
 
+	EXPECT_EQ(RunAgain(h), 0u); // hydrates
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_EQ(mVUProgCache::GetStats(0).payloadWrites, 1u) << "unchanged hydrated program was stored again";
+
+	// The same program entered at another PC compiles a new block into it.
 	h.LoadProgram(kProgram);
 	CpuMicroVU0.Clear(0, VU0_PROGSIZE);
 	h.RunJitPreserveBlockCache(); // hydrates
-	ASSERT_GE(mVUProgCache::GetStats(0).payloadHits, 1u);
+	const u64 before = mVUPersist::GetBlockCompileCount(0);
+	h.SetStartPc(8);
+	h.RunJitPreserveBlockCache();
+	h.SetStartPc(VuTestHarness::kProgramPc);
+	ASSERT_GT(mVUPersist::GetBlockCompileCount(0), before) << "the second entry did not compile";
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_EQ(mVUProgCache::GetStats(0).payloadWrites, 2u) << "the grown program was not stored again";
+}
 
-	RecompilerTestEnvironment::ResetVuBlockCache(0); // saves again
-	cstats = mVUProgCache::GetStats(0);
-	EXPECT_EQ(cstats.payloadWrites, 1u)
-		<< "unchanged hydrated program rewrote its payload on re-save";
+TEST_F(MvuProgCacheDisk, APackOfAnotherBuildIsNotReadAndIsReplaced)
+{
+	// An image's fixups are offsets into the module of the build that recorded it, and the pack's header
+	// names that build. Another build does not read the pack, compiles the program as new, and its next
+	// write starts the file again. The session after that loads the replacement.
+	VuTestHarness h(0);
+	SeedAndLoad(h);
+	h.Run();
+	h.RunJitPreserveBlockCache();
+	const VuSnapshot fresh_jit = h.JitSnapshot();
+
+	InitDiskCache();
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	mVUProgCache::TestFlush(0);
+	ASSERT_EQ(mVUProgCache::GetStats(0).payloadWrites, 1u);
+
+	mVUPersist::TestOverrideBuildId(true, 0x1234, 0x5678);
+	NewSession();
+	EXPECT_EQ(mVUProgCache::GetStats(0).otherFormat, 1u) << "the other build's pack was read";
+	EXPECT_GT(RunAgain(h), 0u) << "the other build's image was used";
+	EXPECT_EQ(mVUProgCache::GetStats(0).payloadHits, 0u);
+	EXPECT_TRUE(DiffVu(fresh_jit, h.JitSnapshot(), VuDiffMode::Strict).empty());
+
+	RecompilerTestEnvironment::ResetVuBlockCache(0); // saves
+	EXPECT_EQ(mVUProgCache::GetStats(0).payloadWrites, 1u) << "the program was not stored for the new build";
+	NewSession();
+	EXPECT_EQ(mVUProgCache::GetStats(0).otherFormat, 0u) << "the pack was not replaced";
+	EXPECT_EQ(RunAgain(h), 0u) << "the build that saved the replacement could not load it";
+	EXPECT_GE(mVUProgCache::GetStats(0).payloadHits, 1u);
+	mVUPersist::TestOverrideBuildId(false, 0, 0);
+}
+
+// A reset after the title changed puts the live programs in the old title's pack and opens the new one; a
+// pack switched back to before its writes reached the disk is taken back from RAM, whole.
+TEST_F(MvuProgCacheDisk, ATitleChangeMovesToThatTitlesPack)
+{
+	VuTestHarness h(0);
+	SeedAndLoad(h);
+	h.Run();
+	h.RunJitPreserveBlockCache();
+
+	mVUProgCache::SetTitle("SLUS-00001", 1);
+	InitDiskCache();
+	const std::string first = mVUProgCache::TestPackPath(0);
+	mVUProgCache::SetTitle("SLUS-00002", 2);
+	RecompilerTestEnvironment::ResetVuBlockCache(0); // saves into the first pack, then moves
+	const std::string second = mVUProgCache::TestPackPath(0);
+	EXPECT_NE(first, second);
+	mVUProgCache::TestWaitForPreload(0);
+	EXPECT_GT(RunAgain(h), 0u) << "the second title's pack holds no programs";
+
+	mVUProgCache::SetTitle("SLUS-00001", 1);
+	RecompilerTestEnvironment::ResetVuBlockCache(0);
+	EXPECT_EQ(mVUProgCache::TestPackPath(0), first);
+	mVUProgCache::TestWaitForPreload(0);
+	EXPECT_EQ(RunAgain(h), 0u) << "the first title's program did not come back";
+
+	mVUProgCache::TestFlush(0);
+	EXPECT_EQ(CountRecords(std::string(Path::GetDirectory(first)), progcache_pack::kProgram), 1u);
+	EXPECT_EQ(CountRecords(std::string(Path::GetDirectory(second)), progcache_pack::kProgram), 1u);
+	mVUProgCache::SetTitle("", 0);
+}
+
+//------------------------------------------------------------------
+// The writer.
+//------------------------------------------------------------------
+
+namespace
+{
+// A record of made-up bytes under a made-up hash, in VU0's pack beside the programs: the writer does not
+// look inside a record.
+void PutRecord(u64 n, u8 fill, size_t size)
+{
+	const std::vector<u8> bytes(size, fill);
+	mVUProgCache::TestStoreRecord(0, HashOf(n), bytes.data(), bytes.size());
+}
+} // namespace
+
+class MvuProgCacheWriter : public MvuProgCacheDisk
+{
+protected:
+	static constexpr u32 kPrograms = 4;
+
+	// Four programs, each run and saved on its own.
+	void SaveVariants()
+	{
+		h_ = std::make_unique<VuTestHarness>(0);
+		InitDiskCache();
+		for (u32 k = 0; k < kPrograms; k++)
+		{
+			SeedVariant(*h_, k);
+			h_->Run();
+			h_->RunJitPreserveBlockCache();
+			RecompilerTestEnvironment::ResetVuBlockCache(0); // stores variant k
+		}
+		ASSERT_EQ(mVUProgCache::GetStats(0).payloadWrites, kPrograms);
+	}
+
+	std::unique_ptr<VuTestHarness> h_;
+};
+
+TEST_F(MvuProgCacheWriter, WhatTheSessionStoredWinsOverTheFilesOlderCopy)
+{
+	// The read puts the file in the table a moment after it starts; a record stored in between is newer
+	// and stays.
+	InitDiskCache();
+	PutRecord(2, 0x01, 64);
+	mVUProgCache::TestFlush(0);
+
+	mVUProgCache::ResetForTest(0);
+	mVUProgCache::TestHoldLoad(0, true);
+	mVUProgCache::TestReinitFromLiveSentinel(0);
+	for (int i = 0; i < 2000 && !mVUProgCache::TestLoadIsHeld(0); i++)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	ASSERT_TRUE(mVUProgCache::TestLoadIsHeld(0));
+	PutRecord(2, 0x02, 64);
+	mVUProgCache::TestHoldLoad(0, false);
+	mVUProgCache::TestWaitForPreload(0);
+
+	std::vector<u8> out;
+	ASSERT_TRUE(mVUProgCache::TestReadRecord(0, HashOf(2), out));
+	EXPECT_EQ(out, std::vector<u8>(64, 0x02)) << "the file's older copy replaced the session's";
+}
+
+TEST_F(MvuProgCacheWriter, CloseWritesWithinItsDeadlineAndTheNextSessionReadsWhatGotThere)
+{
+	// A slow card: every record takes 150 ms. Close gives the writer 400 ms, writes the records that fit,
+	// leaves the rest, and returns. The next session reads an intact log.
+	SaveVariants();
+	for (u64 n = 1; n <= 6; n++)
+		PutRecord(n, static_cast<u8>(n), 256);
+	mVUProgCache::TestSetWriteDelayMs(0, 150);
+	mVUProgCache::TestSetCloseDeadlineMs(0, 400);
+	const auto t0 = std::chrono::steady_clock::now();
+	mVUProgCache::TestClose(0);
+	const auto took = std::chrono::steady_clock::now() - t0;
+	EXPECT_LT(took, std::chrono::milliseconds(1000)) << "Close waited for every record";
+	const auto cstats = mVUProgCache::GetStats(0);
+	EXPECT_EQ(cstats.closeDeadlineHit, 1u);
+	EXPECT_GT(cstats.recordsDropped, 0u);
+	EXPECT_GT(cstats.recordsWritten, 0u);
+	EXPECT_EQ(cstats.recordsWritten + cstats.recordsDropped, kPrograms + 6u);
+
+	mVUProgCache::TestSetWriteDelayMs(0, 0);
+	NewSession();
+	const auto next = mVUProgCache::GetStats(0);
+	EXPECT_EQ(next.tornTails, 0u);
+	EXPECT_EQ(next.loadedRecords, cstats.recordsWritten);
+}
+
+TEST_F(MvuProgCacheWriter, NothingReachesTheDiskBetweenFlushes)
+{
+	// What is stored stays in RAM until the writer's pass (every 30 s in production): a run of resets
+	// touches no file.
+	SaveVariants();
+	for (u64 n = 1; n <= 4; n++)
+		PutRecord(n, static_cast<u8>(n), 64);
+	EXPECT_FALSE(FileSystem::FileExists(mVUProgCache::TestPackPath(0).c_str()));
+	EXPECT_EQ(mVUProgCache::GetStats(0).recordsWritten, 0u);
+	mVUProgCache::TestFlush(0);
+	EXPECT_EQ(Programs(), kPrograms + 4u);
+	// A flush with nothing new writes nothing.
+	const u64 written = mVUProgCache::GetStats(0).recordsWritten;
+	mVUProgCache::TestFlush(0);
+	EXPECT_EQ(mVUProgCache::GetStats(0).recordsWritten, written);
+}
+
+//------------------------------------------------------------------
+// Clearing what the VU AOT tier keeps in the cache when its setting goes
+// from on to off: the chunk store's tiered bodies in VU1's pack.
+//------------------------------------------------------------------
+
+class MvuAotCacheClear : public MvuProgCacheWriter
+{
+protected:
+	void TearDown() override
+	{
+		mVUProgCache::ResetForTest(1);
+		MvuProgCacheWriter::TearDown();
+	}
+
+	static std::vector<u8> Bytes(u64 n) { return std::vector<u8>(256, static_cast<u8>(n)); }
+	static bool Put(u64 n, bool tier)
+	{
+		const std::vector<u8> b = Bytes(n);
+		return mVUProgCache::StoreBody(1, n, b.data(), b.size(), tier);
+	}
+	// A body's key in the table: its root hash, and the hash of its bytes.
+	static XXH128_hash_t KeyOf(u64 n)
+	{
+		const std::vector<u8> b = Bytes(n);
+		XXH128_hash_t key;
+		key.low64 = n;
+		key.high64 = XXH3_64bits(b.data(), b.size());
+		return key;
+	}
+	void NewVu1Session()
+	{
+		mVUProgCache::ResetForTest(1);
+		mVUProgCache::TestReinitFromLiveSentinel(1);
+		mVUProgCache::TestWaitForPreload(1);
+	}
+
+	// VU0: four programs. VU1: two of the tier's records and one that is not the tier's. The tripwire's memory.
+	void Populate()
+	{
+		SaveVariants();
+		mVUProgCache::TestFlush(0);
+
+		mVUProgCache::ResetForTest(1);
+		mVUProgCache::TestReinitFromLiveSentinel(1);
+		ASSERT_TRUE(mVUProgCache::GetStats(1).enabled);
+		ASSERT_TRUE(Put(11, true));
+		ASSERT_TRUE(Put(12, true));
+		ASSERT_TRUE(Put(13, false));
+		mVUProgCache::TestFlush(1);
+
+		tripped_ = Path::Combine(jit(), "vuaot_tripped.txt");
+		ASSERT_TRUE(FileSystem::WriteStringToFile(tripped_.c_str(), "SCUS-97481 2F123FD8\n"));
+
+		NewSession(); // the next session: the records sit in RAM
+		NewVu1Session();
+		ASSERT_TRUE(mVUProgCache::TestHasEntry(1, KeyOf(11)));
+		ASSERT_EQ(TierRecords(), 2u);
+		ASSERT_EQ(PlainBodies(), 1u);
+		ASSERT_EQ(Programs(), kPrograms);
+	}
+
+	std::string tripped_;
+};
+
+TEST_F(MvuAotCacheClear, OnToOffDeletesTheTiersRecordsAndKeepsWhatAnotherSettingStillWants)
+{
+	Populate();
+
+	// EnableVUProgramCache stays on: the programs and microVU's own bodies stay, in RAM and on disk.
+	const auto r = mVUProgCache::OnVuAotSettingChanged(true, false, true);
+	EXPECT_EQ(r.files, 2u) << "the tier's records dropped";
+	EXPECT_GT(r.bytes, 2u * 256u);
+	EXPECT_EQ(TierRecords(), 0u);
+	EXPECT_EQ(PlainBodies(), 1u);
+	EXPECT_EQ(Programs(), kPrograms);
+	EXPECT_TRUE(FileSystem::FileExists(tripped_.c_str())) << "the tripwire's memory stays";
+	EXPECT_FALSE(mVUPersist::IsProcessDisabled());
+
+	// What the table held is gone too, and the cache still works: a new record is written.
+	EXPECT_FALSE(mVUProgCache::TestHasEntry(1, KeyOf(11)));
+	EXPECT_TRUE(mVUProgCache::TestHasEntry(1, KeyOf(13)));
+	std::vector<std::vector<u8>> found;
+	mVUProgCache::FetchBodies(1, 11, found);
+	EXPECT_TRUE(found.empty());
+	EXPECT_TRUE(mVUProgCache::GetStats(1).initialized);
+	ASSERT_TRUE(Put(14, true));
+	mVUProgCache::TestFlush(1);
+	EXPECT_EQ(TierRecords(), 1u);
+	NewVu1Session();
+	EXPECT_EQ(mVUProgCache::GetStats(1).loadedRecords, 2u);
+	EXPECT_EQ(mVUProgCache::GetStats(1).tornTails, 0u);
+}
+
+TEST_F(MvuAotCacheClear, OnToOffWithNothingElseUsingTheCacheDeletesTheWholeCache)
+{
+	Populate();
+	const auto r = mVUProgCache::OnVuAotSettingChanged(true, false, false);
+	EXPECT_EQ(r.files, 2u) << "both packs";
+	EXPECT_FALSE(FileSystem::DirectoryExists(Path::Combine(jit(), "packs").c_str()));
+	EXPECT_TRUE(FileSystem::FileExists(tripped_.c_str())) << "the tripwire's memory stays";
+	EXPECT_FALSE(mVUProgCache::GetStats(0).initialized) << "the cache in memory is closed";
+
+	mVUProgCache::TestReinitFromLiveSentinel(0);
+	mVUProgCache::TestWaitForPreload(0);
+	EXPECT_TRUE(mVUProgCache::GetStats(0).enabled);
+	EXPECT_EQ(mVUProgCache::GetStats(0).entries, 0u);
+}
+
+TEST_F(MvuAotCacheClear, EveryOtherChangeClearsNothing)
+{
+	Populate();
+	for (const bool programCache : {false, true})
+	{
+		const auto before_off_on = mVUProgCache::OnVuAotSettingChanged(false, true, programCache);
+		const auto on_on = mVUProgCache::OnVuAotSettingChanged(true, true, programCache);
+		const auto off_off = mVUProgCache::OnVuAotSettingChanged(false, false, programCache);
+		EXPECT_EQ(before_off_on.files + on_on.files + off_off.files, 0u);
+	}
+	EXPECT_EQ(TierRecords(), 2u);
+	EXPECT_EQ(Programs(), kPrograms);
+	EXPECT_TRUE(FileSystem::FileExists(tripped_.c_str()));
+	EXPECT_TRUE(mVUProgCache::TestHasEntry(1, KeyOf(11))) << "the table is untouched";
+}
+
+// Settings applied with no VM running (VMManager::CheckForConfigChanges in the Shutdown state) compare the
+// global setting with the global value last seen with no VM, which VMManager records at startup and as a VM
+// ends. The config a game ends with, its own settings over the global ones, never counts: a boot that
+// fails applies settings in the Shutdown state with exactly that config as the old one.
+TEST_F(MvuAotCacheClear, LeavingAGameWithItsOwnSettingOnAndTheGlobalOneOffClearsNothing)
+{
+	Populate();
+	vuAotNoteGlobalSetting(false); // startup: the global setting is off (the game's own settings turn it on)
+	// ...the game runs and ends; a failed boot, or any later apply, sees the global setting off again
+	vuAotNoVmSettingsApplied(false, false);
+	vuAotNoVmSettingsApplied(false, false);
+	EXPECT_EQ(TierRecords(), 2u);
+	EXPECT_EQ(Programs(), kPrograms);
+	EXPECT_TRUE(FileSystem::FileExists(tripped_.c_str()));
+}
+
+TEST_F(MvuAotCacheClear, TheGlobalSettingTurnedOffWithNoVmClearsOnceAndOnlyThen)
+{
+	Populate();
+	vuAotNoteGlobalSetting(true);
+	vuAotNoVmSettingsApplied(true, true); // an unrelated setting applied
+	EXPECT_EQ(TierRecords(), 2u);
+
+	vuAotNoVmSettingsApplied(false, true); // on to off, the program cache setting on: the tier's records only
+	EXPECT_EQ(TierRecords(), 0u);
+	EXPECT_EQ(PlainBodies(), 1u);
+	EXPECT_EQ(Programs(), kPrograms);
+
+	// Off to off clears nothing (new records stay), and so does off to on.
+	ASSERT_TRUE(Put(14, true));
+	mVUProgCache::TestFlush(1);
+	vuAotNoVmSettingsApplied(false, true);
+	vuAotNoVmSettingsApplied(true, true);
+	EXPECT_EQ(TierRecords(), 1u);
+	vuAotNoteGlobalSetting(false);
+}
+
+TEST_F(MvuAotCacheClear, TheGlobalValueNotedAsAGameEndsIsNotAChangeMadeWithNoVm)
+{
+	Populate();
+	vuAotNoteGlobalSetting(true); // startup: on
+	// the global setting is turned off while a game runs (the game's own settings keep it on), and the VM ends
+	vuAotNoteGlobalSetting(false);
+	vuAotNoVmSettingsApplied(false, false);
+	EXPECT_EQ(TierRecords(), 2u);
+}
+
+TEST_F(MvuAotCacheClear, ANonexistentCacheDirectoryIsFine)
+{
+	// (the fixture's reset brought VU0's cache up under the temporary root: take it away again)
+	mVUProgCache::ResetForTest(0);
+	std::error_code ec;
+	std::filesystem::remove_all(jit(), ec);
+	EXPECT_FALSE(FileSystem::DirectoryExists(jit().c_str()));
+	EXPECT_EQ(mVUProgCache::OnVuAotSettingChanged(true, false, false).files, 0u);
+	EXPECT_EQ(mVUProgCache::OnVuAotSettingChanged(true, false, true).files, 0u);
+	const std::string saved = EmuFolders::Cache;
+	EmuFolders::Cache.clear();
+	EXPECT_EQ(mVUProgCache::ClearVuAot(true).files, 0u) << "no cache folder at all";
+	EmuFolders::Cache = saved;
+}
+
+TEST_F(MvuAotCacheClear, ATierRecordNotYetWrittenIsNotWrittenAfterTheClear)
+{
+	InitDiskCache();
+	mVUProgCache::ResetForTest(1);
+	mVUProgCache::TestReinitFromLiveSentinel(1);
+	for (u64 n = 1; n <= 12; n++)
+		ASSERT_TRUE(Put(n, true));
+	mVUProgCache::ClearVuAot(false);
+	mVUProgCache::TestFlush(1);
+	EXPECT_EQ(TierRecords(), 0u) << "the writer put a record back after the clear";
+	std::vector<std::vector<u8>> found;
+	mVUProgCache::FetchBodies(1, 1, found);
+	EXPECT_TRUE(found.empty());
 }
 
 } // namespace recompiler_tests

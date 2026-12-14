@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "Achievements.h"
+#include "Arcade/AcGameFile.h"
+#include "Autosave.h"
 #include "BuildVersion.h"
 #include "CDVD/CDVD.h"
 #include "CDVD/IsoReader.h"
@@ -10,9 +12,13 @@
 #include "DebugTools/DebugInterface.h"
 #include "DebugTools/SymbolImporter.h"
 #include "Elfheader.h"
+#include "EECycleRate.h"
+#include "EECycleRateSampler.h"
 #include "FW.h"
 #include "GS.h"
+#include "GS/Renderers/Common/GSBackThreadPolicy.h"
 #include "GS/Renderers/HW/GSTextureReplacements.h"
+#include "AutoTune/AutoTuneApplier.h"
 #include "GSDumpReplayer.h"
 #include "GameDatabase.h"
 #include "GameList.h"
@@ -22,6 +28,8 @@
 #include "ImGui/ImGuiOverlays.h"
 #include "Input/InputManager.h"
 #include "IopBios.h"
+#include "IopThread/IopPlacement.h"
+#include "IopThread/IopThreadVm.h"
 #include "MTGS.h"
 #include "MTVU.h"
 #include "PINE.h"
@@ -34,6 +42,7 @@
 #include "Recording/InputRecordingControls.h"
 #include "SIO/Memcard/MemoryCardFile.h"
 #include "SIO/Pad/Pad.h"
+#include "SIO/Pad/PadScript.h"
 #include "SIO/Sio.h"
 #include "SIO/Sio0.h"
 #include "SIO/Sio2.h"
@@ -224,6 +233,8 @@ static std::string s_elf_path;
 static std::pair<u32, u32> s_elf_text_range;
 static bool s_elf_executed = false;
 static std::string s_elf_override;
+static std::string s_no_disc_serial;
+static u32 s_no_disc_crc;
 static std::string s_game_settings_override;
 
 // Namco System 246/256 arcade boards (PCSX2x6, see common/ARCADE.h): what the running arcade game's .acgame
@@ -245,6 +256,9 @@ static bool s_thread_affinities_set = false;
 // callback is a real-time thread and must not walk cpuinfo itself; 0 means "affinity is off",
 // which is also the correct answer whenever placement failed or was cleared.
 static std::atomic<u64> s_perf_cluster_mask{0};
+// The IOP thread that SetEmuThreadAffinities last placed (IopThread::PlacementToken()). A different value means a
+// thread that has not been placed has started, or the one that was placed has stopped.
+static u32 s_iop_placement_token = 0;
 
 static LimiterModeType s_limiter_mode = LimiterModeType::Nominal;
 static s64 s_limiter_ticks_per_frame = 0;
@@ -316,6 +330,13 @@ VMState VMManager::GetState()
 	return s_state.load(std::memory_order_acquire);
 }
 
+#ifdef PCSX2_RECOMPILER_TESTS
+void VMManager::Internal::SetStateForTests(VMState state)
+{
+	s_state.store(state, std::memory_order_release);
+}
+#endif
+
 void VMManager::AccumulateSessionPlaytime()
 {
 	s_session_accumulated_playtime += static_cast<u64>(Common::Timer::GetCurrentValue()) - s_session_resume_timestamp;
@@ -339,6 +360,8 @@ void VMManager::SetState(VMState state)
 		const bool paused = (state == VMState::Paused);
 		if (paused)
 		{
+			// The IOP stays held for the whole pause, so the debugger and the settings see a still IOP.
+			IopThread::OnVmPaused(true);
 			if (THREAD_VU1)
 				vu1Thread.WaitVU();
 			MTGS::WaitGS(false);
@@ -348,9 +371,15 @@ void VMManager::SetState(VMState state)
 		{
 			PerformanceMetrics::Reset();
 			ResetFrameLimiter();
+			AutoTune::OnResumed();
 		}
 
+		// The window in progress spans a stretch of wall time the guest was not running for.
+		EECycleRateSampler::OnLifecycleReset(paused ? "paused" : "resumed");
+
 		SPU2::SetOutputPaused(paused);
+		if (!paused)
+			IopThread::OnVmPaused(false);
 		Achievements::OnVMPaused(paused);
 
 		UpdateInhibitScreensaver(!paused && EmuConfig.InhibitScreensaver);
@@ -459,6 +488,12 @@ bool VMManager::Internal::IsOnCPUThread()
 	return owner == std::this_thread::get_id();
 }
 
+// EnableVUAot in the global settings (the base layer, whatever a game's settings say).
+static bool GetGlobalVuAot()
+{
+	return Host::GetBaseBoolSettingValue("EmuCore/CPU/Recompiler", "EnableVUAot", Pcsx2Config::RecompilerOptions().EnableVUAot);
+}
+
 bool VMManager::Internal::CPUThreadInitialize()
 {
 	Threading::SetNameOfCurrentThread("CPU Thread");
@@ -503,6 +538,7 @@ bool VMManager::Internal::CPUThreadInitialize()
 	// We want settings loaded so we choose the correct renderer for big picture mode.
 	// This also sorts out input sources.
 	LoadSettings();
+	vuAotNoteGlobalSetting(GetGlobalVuAot());
 	Console.WriteLn(
 		"@@CPU_BACKEND@@ code_generation=%d ee_rec=%d iop_rec=%d vu0_rec=%d vu1_rec=%d fastmem=%d mtvu=%d",
 		SysMemory::HasCodeMemory() ? 1 : 0,
@@ -666,6 +702,53 @@ bool VMManager::Internal::CheckSettingsVersion()
 	return (bsi->GetUIntValue("UI", "SettingsVersion", &settings_version) && settings_version == SETTINGS_VERSION);
 }
 
+// A settings file marks itself with this key in [UI] once the lag default has been dealt with: SetDefaultSettings sets it
+// in a new file, and MigrateSettings sets it after moving an old one.
+static constexpr const char* IOP_THREAD_LAG_MIGRATED_KEY = "IopThreadLagMigrated";
+
+// What iopThreadLag defaulted to before it became one frame (IopThread::kDefaultSettingLag). A file made then holds this
+// exact value, so it is a stored default and not a choice. Kept as a number of its own: IopThread::kDefaultLag, which
+// has the same value, is the tight bound the lag rules use, and has to be free to move without moving this.
+static constexpr int IOP_THREAD_LAG_OLD_DEFAULT = 24576;
+
+// The same for the IOP thread default on a host with a narrow performance tier (IopThread::DefaultOnForHost).
+static constexpr const char* IOP_THREAD_NARROW_TIER_MIGRATED_KEY = "IopThreadNarrowTierMigrated";
+
+bool VMManager::Internal::MigrateSettings(SettingsInterface& bsi)
+{
+	// The host is read only when the move that needs it has not run yet.
+	const bool host_needed = !bsi.GetBoolValue("UI", IOP_THREAD_NARROW_TIER_MIGRATED_KEY, false);
+	return MigrateSettings(bsi, host_needed ? IopThread::CurrentHostInfo() : IopThread::HostCpuInfo{});
+}
+
+bool VMManager::Internal::MigrateSettings(SettingsInterface& bsi, const IopThread::HostCpuInfo& host)
+{
+	bool changed = false;
+
+	if (!bsi.GetBoolValue("UI", IOP_THREAD_LAG_MIGRATED_KEY, false))
+	{
+		bsi.SetBoolValue("UI", IOP_THREAD_LAG_MIGRATED_KEY, true);
+		changed = true;
+
+		int lag = 0;
+		if (bsi.GetIntValue("EmuCore/Speedhacks", "iopThreadLag", &lag) && lag == IOP_THREAD_LAG_OLD_DEFAULT)
+			bsi.SetIntValue("EmuCore/Speedhacks", "iopThreadLag", IopThread::kDefaultSettingLag);
+	}
+
+	if (!bsi.GetBoolValue("UI", IOP_THREAD_NARROW_TIER_MIGRATED_KEY, false))
+	{
+		bsi.SetBoolValue("UI", IOP_THREAD_NARROW_TIER_MIGRATED_KEY, true);
+		changed = true;
+
+		// The file's own MTVU setting counts one more thread in the host rule, as it will when the file is loaded.
+		const bool mtvu = bsi.GetBoolValue("EmuCore/Speedhacks", "vuThread", false);
+		if (IopThread::DefaultOnForHost(host, mtvu) && !bsi.GetBoolValue("EmuCore/Speedhacks", "iopThread", false))
+			bsi.SetBoolValue("EmuCore/Speedhacks", "iopThread", true);
+	}
+
+	return changed;
+}
+
 void VMManager::Internal::LoadStartupSettings()
 {
 	SettingsInterface* bsi = Host::Internal::GetBaseSettingsLayer();
@@ -702,6 +785,11 @@ void VMManager::SetDefaultSettings(
 		Pcsx2Config temp_config;
 		SettingsSaveWrapper ssw(si);
 		temp_config.LoadSave(ssw);
+
+		// The defaults just written are the current ones, so nothing in this file needs MigrateSettings. The
+		// host-dependent ones follow just below (SetHardwareDependentDefaultSettings).
+		si.SetBoolValue("UI", IOP_THREAD_LAG_MIGRATED_KEY, true);
+		si.SetBoolValue("UI", IOP_THREAD_NARROW_TIER_MIGRATED_KEY, true);
 
 		// Settings not part of the Pcsx2Config struct.
 		si.SetBoolValue("EmuCore", "EnableFastBoot", true);
@@ -744,6 +832,10 @@ void VMManager::LoadSettings()
 	{
 		WarnAboutUnsafeSettings();
 		ApplyGameFixes();
+
+		// After the database, because a database cycle rate can change the answer. Logged once
+		// per apply; the governor resolves this itself every window without logging.
+		EECycleRate::LogResolvedEligibility();
 	}
 }
 
@@ -785,8 +877,29 @@ void VMManager::LoadCoreSettings(SettingsInterface& si)
 	// a frontend also wrote the mask — only iOS does. This is what makes MaskUserHacks()
 	// below spare it, so the value survives long enough for the database to be told to
 	// leave it alone.
+	//
+	// The two cycle-rate claims come from the same read. They are key presence, not value
+	// comparison: a per-game EECycleRate equal to the global one is still an explicit
+	// per-game choice, and the dynamic governor must leave it alone.
+	EmuConfig.PerGameClaimsEECycleRate = false;
+	EmuConfig.PerGameClaimsDynamicEECycleRate = false;
 	if (const SettingsInterface* game_layer = Host::Internal::GetGameSettingsLayer())
-		EmuConfig.GS.UserHackOverrides |= ComputePerGameOverrides(*game_layer).gs_hacks;
+	{
+		const PerGameOverrides overrides = ComputePerGameOverrides(*game_layer);
+		EmuConfig.GS.UserHackOverrides |= overrides.gs_hacks;
+		EmuConfig.PerGameClaimsEECycleRate = overrides.Has(SpeedHack::EECycleRate);
+		EmuConfig.PerGameClaimsDynamicEECycleRate = overrides.Has(SpeedHack::DynamicEECycleRate);
+	}
+
+	// An auto-tune trial of the governor is the per-game key it becomes if kept: the keep writes it
+	// into the game's file, where it claims the governor over a pinned rate. The trial has to
+	// resolve the same way, or it would measure a governor the kept setting would not give.
+	if (const SettingsInterface* trial_layer = Host::Internal::GetAutoTuneSettingsLayer())
+	{
+		const AutoTune::LeverKey governor_key = AutoTune::KeyForLever(AutoTuneLever::EeGovernor);
+		if (trial_layer->ContainsValue(governor_key.section, governor_key.key))
+			EmuConfig.PerGameClaimsDynamicEECycleRate = true;
+	}
 
 	Patch::ApplyPatchSettingOverrides();
 
@@ -851,8 +964,8 @@ void VMManager::ApplyArcadeSessionSettings(SettingsInterface& si)
 	EmuConfig.Pad.MultitapPort0_Enabled = false;
 	EmuConfig.Pad.MultitapPort1_Enabled = false;
 
-	// The boards have more RAM than a console (a System 256 game needs 64MB EE and 4MB IOP); PCSX2x6
-	// runs every arcade game with the 128MB/8MB map, the arcade TOOL's.
+	// The boards have more RAM than a console (a System 256 game needs 64MB EE and 4MB IOP), so every
+	// arcade game runs with the 128MB/8MB map.
 	EmuConfig.Cpu.ExtraMemory = true;
 }
 
@@ -917,6 +1030,11 @@ void VMManager::WarnAboutUnconfiguredController()
 
 void VMManager::ApplyGameFixes()
 {
+	// Cleared here rather than where it is set, because the setter only runs when a
+	// database entry exists. Every path out of this function has to leave the flag
+	// saying what THIS apply found, including the paths that find nothing.
+	EmuConfig.GameDBSetEECycleRate = false;
+
 	// An arcade game's own ELF comes off its dongle, after the boot program, so HasBootedELF() can stay
 	// false for the whole game. Its database entry is known from the gameid from the start, so it applies
 	// from the start too, under what the BIOS case below adds (PCSX2x6).
@@ -986,6 +1104,9 @@ void VMManager::ApplySettings()
 
 	Console.WriteLn("Applying settings...");
 
+	// A settings change can reset the recompilers and start or stop the IOP thread.
+	IopThread::VmHold iop_hold;
+
 	// If we're running, ensure the threads are synced.
 	if (GetState() == VMState::Running)
 	{
@@ -1003,6 +1124,7 @@ void VMManager::ApplySettings()
 	CheckForConfigChanges(old_config);
 	if (s_emulation_only_mode.load(std::memory_order_acquire))
 		ReleaseNonEssentialRuntimeResources(s_emulation_only_release_flags.load(std::memory_order_acquire));
+	AutoTune::OnSettingsApplied();
 }
 
 void VMManager::ApplyCoreSettings()
@@ -1010,6 +1132,8 @@ void VMManager::ApplyCoreSettings()
 	// Lightweight version of above, called when ELF changes. This should not get called without an active VM.
 	pxAssertRel(HasValidOrInitializingVM(), "Reloading core settings requires a valid VM.");
 	Console.WriteLn("Applying core settings...");
+
+	IopThread::VmHold iop_hold;
 
 	// If we're running, ensure the threads are synced.
 	if (GetState() == VMState::Running)
@@ -1031,11 +1155,13 @@ void VMManager::ApplyCoreSettings()
 		LoadCoreSettings(*Host::GetSettingsInterface());
 		WarnAboutUnsafeSettings();
 		ApplyGameFixes();
+		EECycleRate::LogResolvedEligibility();
 	}
 
 	CheckForConfigChanges(old_config);
 	if (s_emulation_only_mode.load(std::memory_order_acquire))
 		ReleaseNonEssentialRuntimeResources(s_emulation_only_release_flags.load(std::memory_order_acquire));
+	AutoTune::OnSettingsApplied();
 }
 
 bool VMManager::ReloadGameSettings()
@@ -1350,6 +1476,16 @@ void VMManager::UpdateDiscDetails(bool booting)
 			s_disc_crc = 0; // set below
 			s_cur_region = "NTSC";
 		}
+		else if (!s_no_disc_serial.empty())
+		{
+			// No disc, but the caller names the game (VMBootParameters::no_disc_serial).
+			s_disc_serial = s_no_disc_serial;
+			s_disc_elf = {};
+			s_disc_version = {};
+			s_disc_crc = s_no_disc_crc;
+			s_cur_region = (BiosZone == "Europe") ? "PAL" : "NTSC";
+			serial_is_valid = true;
+		}
 		else
 		{
 			s_disc_serial = BiosSerial;
@@ -1371,6 +1507,7 @@ void VMManager::UpdateDiscDetails(bool booting)
 		}
 
 		SaveSessionTime(old_serial);
+		vuAotSetTitle(s_disc_serial, s_disc_crc);
 
 		s_title_en_search.clear();
 		s_title_en_replace.clear();
@@ -1439,6 +1576,8 @@ void VMManager::UpdateDiscDetails(bool booting)
 	Console.WriteLn(Color_StrongGreen, fmt::format("  Version: {}", s_disc_version));
 	Console.WriteLn(Color_StrongGreen, fmt::format("  CRC: {:08X}", s_disc_crc));
 
+	// A trial of the previous game must not reach the settings that are about to be applied.
+	AutoTune::OnGameChanged();
 	UpdateGameSettingsLayer();
 	ApplySettings();
 
@@ -1496,6 +1635,15 @@ void VMManager::UpdateELFInfo(std::string elf_path)
 	{
 		if (!elf_path.empty())
 			Console.Error(fmt::format("Failed to read ELF being loaded: {}: {}", elf_path, error.GetDescription()));
+
+		// A savestate loaded with no disc (VMBootParameters::no_disc_serial) names an ELF that cannot be
+		// read, but vmFreeze() has already restored its CRC. Keep the path and the CRC so the game counts
+		// as booted and its GameDB fixes and patches apply.
+		if (!elf_path.empty() && !s_no_disc_serial.empty())
+		{
+			s_elf_path = std::move(elf_path);
+			return;
+		}
 
 		s_elf_path = {};
 		s_elf_text_range = {};
@@ -1593,9 +1741,8 @@ bool VMManager::AutoDetectSource(const std::string& filename, Error* error)
 }
 
 // The board as a freshly started emulator has it: no interrupt or DMA pending, nothing half transferred
-// in the drive, its registers zero, JVS off until the game starts it. At a game's start and at every
-// reset of it (ARMSX2: the board outlives a game here, where PCSX2x6 started a new process). The
-// board's RAM and SRAM, which a reset keeps, are left alone.
+// in the drive, its registers zero, JVS off until the game starts it. Applied at a game's start and at
+// every reset of it. The board's RAM and SRAM, which a reset keeps, are left alone.
 static void ResetArcadeBoard()
 {
 	ACCORE::Reset();
@@ -1638,9 +1785,16 @@ bool VMManager::OpenArcadeGame(const VMBootParameters& boot_params, Error* error
 		return false;
 	}
 
+	// Names the core writes under (dongle, card, SRAM) must stay in their folders; Arcade::ReadAcGameInfo() makes
+	// the same check for the game list.
+	if (const std::string unsafe = Arcade::CheckWrittenNames(ini, boot_params.arcade_sram.empty()); !unsafe.empty())
+	{
+		Error::SetString(error, unsafe);
+		return false;
+	}
+
 	const GameDatabaseSchema::GameEntry* const db = GameDatabase::findGame(gameid);
 
-	// The board: System 246, or the overclocked System 256 / Super System 256.
 	std::string platform = StringUtil::toLower(ini.GetStringValue("game", "platform", ""));
 	if (platform.empty() && db)
 	{
@@ -1704,7 +1858,6 @@ bool VMManager::OpenArcadeGame(const VMBootParameters& boot_params, Error* error
 	else
 		mode = JVS_MODE::DEFAULT;
 
-	// The files next to it.
 	std::string basedir(Path::GetDirectory(filename));
 	const std::string subdir = ini.GetStringValue("data", "subdir", gameid.c_str());
 	if (!subdir.empty())
@@ -1737,11 +1890,11 @@ bool VMManager::OpenArcadeGame(const VMBootParameters& boot_params, Error* error
 	if (dongle.empty())
 		dongle = gameid + ".ps2";
 	std::string card = ini.GetStringValue("data", "card", "");
-	// Soul Calibur II is the one game that reads a card of its own in slot 2, its Conquest card; PCSX2x6's testers
-	// saw its opponents' AI go wrong without one (issue #793). An .acgame that names no card gets the one named
-	// after the game in the memory cards folder, when there is one (ARMSX2 for Android puts SC2MAKER's blank card
-	// there). It is a raw card, its spare bytes the game's own checksums, so never a .bin (converted as a card
-	// without ECC). Every other game keeps slot 2 empty unless its .acgame names a card.
+	// Soul Calibur II is the one game that reads a card of its own in slot 2, its Conquest card, and
+	// its opponents' AI goes wrong without one. An .acgame that names no card gets the one named after
+	// the game in the memory cards folder, when there is one. It is a raw card, its spare bytes the
+	// game's own checksums, so never a .bin (converted as a card without ECC). Every other game keeps
+	// slot 2 empty unless its .acgame names a card.
 	if (card.empty() && gameid == "NM00007" &&
 		FileSystem::FileExists(Path::Combine(EmuFolders::MemoryCards, "NM00007.conquestcard").c_str()))
 	{
@@ -1955,6 +2108,8 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 			GSDumpReplayer::Shutdown();
 
 		s_elf_override = {};
+		s_no_disc_serial = {};
+		s_no_disc_crc = 0;
 		s_game_settings_override = {};
 		ClearELFInfo();
 		ClearDiscDetails();
@@ -1966,6 +2121,7 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 
 		UpdateGameSettingsLayer();
 		s_state.store(VMState::Shutdown, std::memory_order_release);
+		IopThread::StopThread();
 		Host::OnVMDestroyed();
 		ApplySettings();
 	};
@@ -1973,6 +2129,8 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 	std::string state_to_load;
 
 	s_elf_override = boot_params.elf_override;
+	s_no_disc_serial = boot_params.no_disc_serial;
+	s_no_disc_crc = boot_params.no_disc_crc;
 	if (!boot_params.save_state.empty())
 		state_to_load = boot_params.save_state;
 
@@ -2035,13 +2193,33 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 	if (!GSDumpReplayer::IsReplayingDump())
 	{
 		Console.WriteLn("Loading BIOS...");
-		if (!LoadBIOS())
+		std::string bios_path;
+		const BIOSLoadResult bios_result = LoadBIOS(&bios_path);
+		if (bios_result == BIOSLoadResult::Unreadable)
+		{
+			Error::SetStringFmt(error, TRANSLATE_FS("VMManager", "The BIOS file '{}' could not be read."),
+				Path::GetFileName(bios_path));
+			return VMBootResult::BIOSNotUsable;
+		}
+		if (bios_result == BIOSLoadResult::NotABIOS)
+		{
+			Error::SetStringFmt(error, TRANSLATE_FS("VMManager", "The BIOS file '{}' is not a PlayStation 2 BIOS image, or it is damaged."),
+				Path::GetFileName(bios_path));
+			return VMBootResult::BIOSNotUsable;
+		}
+		if (bios_result == BIOSLoadResult::PS1BIOS)
+		{
+			Error::SetStringFmt(error, TRANSLATE_FS("VMManager", "The BIOS file '{}' is a PlayStation 1 BIOS. PS1 BIOS files don't work for the PlayStation 2: use a BIOS dumped from a PlayStation 2."),
+				Path::GetFileName(bios_path));
+			return VMBootResult::BIOSNotUsable;
+		}
+		if (bios_result == BIOSLoadResult::NotFound)
 		{
 			if (Arcade::IsActive())
 			{
 				Error::SetString(error, TRANSLATE_STR("VMManager",
 					"Arcade games need the BIOS of a Namco System 246 or 256 board (a COH-H BIOS) in the BIOS folder."));
-				return VMBootResult::StartupFailure;
+				return VMBootResult::BIOSNotFound;
 			}
 			Error::SetStringFmt(error,
 				TRANSLATE_FS("VMManager",
@@ -2051,7 +2229,7 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 					"PCSX2 will be able to run once you've placed your BIOS image inside the folder named \"bios\" within the data directory "
 					"(Tools Menu -> Open Data Directory)."),
 				PCSX2_DOCUMENTATION_BIOS_URL_SHORTENED);
-			return VMBootResult::StartupFailure;
+			return VMBootResult::BIOSNotFound;
 		}
 
 		// Must happen after BIOS load, depends on BIOS version.
@@ -2145,9 +2323,15 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 	s_use_vsync_for_timing = false;
 
 	s_cpu_implementation_changed = false;
+	// The IOP thread mode is chosen before the recompilers are reset: the EE JIT's dispatcher is
+	// generated for it. The thread itself starts once the devices are open.
+	IopThread::ChooseMode();
 	UpdateCPUImplementations();
 	mmap_ResetBlockTracking();
 	memSetExtraMemMode(EmuConfig.Cpu.ExtraMemory);
+	vuAotResetStickyTripwire();
+	EECycleRate::SyncToConfigured();
+	EECycleRateSampler::OnVMStart();
 	Internal::ClearCPUExecutionCaches();
 	FPControlRegister::SetCurrent(EmuConfig.Cpu.FPUFPCR);
 	memBindConditionalHandlers();
@@ -2251,10 +2435,18 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 	if (EmuConfig.CdvdPrecache)
 		PrecacheCDVDFile();
 
+	// The devices are open and the CPU state is reset: the IOP thread, if the mode has one, takes its
+	// clocks from it.
+	IopThread::SyncThread();
+
 	hwReset();
 
 	Console.WriteLn("VM subsystems initialized in %.2f ms", init_timer.GetTimeMilliseconds());
 	s_state.store(VMState::Paused, std::memory_order_release);
+	// A paused VM holds the IOP for as long as it stays paused (SetState does the same when it enters Paused). This
+	// store bypasses SetState, and the first resume goes through SetState, which calls SPU2::SetOutputPaused(false)
+	// and touches the audio stream the IOP thread started above writes.
+	IopThread::OnVmPaused(true);
 	Host::OnVMStarted();
 	FullscreenUI::OnVMStarted();
 	UpdateInhibitScreensaver(EmuConfig.InhibitScreensaver);
@@ -2281,6 +2473,7 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
 	}
 
 	PerformanceMetrics::Clear();
+	AutoTune::OnVMStarted();
 	return VMBootResult::StartupSuccess;
 }
 
@@ -2290,9 +2483,16 @@ void VMManager::Shutdown(bool save_resume_state)
 	// but just in case, so any of the stuff we call here knows we don't have a valid VM.
 	s_state.store(VMState::Stopping, std::memory_order_release);
 
+	// Empties and removes auto-tune's trial layer before anything below applies settings.
+	AutoTune::OnVMShutdown();
+
 	PerformanceMetrics::LogSessionSummary();
+	EECycleRateSampler::OnVMShutdown();
 
 	SetTimerResolutionIncreased(false);
+
+	// Everything below touches the devices the IOP owns; the thread is gone before any of them close.
+	IopThread::VmHold iop_hold;
 
 	// sync everything
 	if (THREAD_VU1)
@@ -2311,12 +2511,17 @@ void VMManager::Shutdown(bool save_resume_state)
 		}
 	}
 
+	Autosave::OnShutdown();
+
 	// end input recording before clearing state
 	if (g_InputRecording.isActive())
 		g_InputRecording.stop();
+	PadScript::OnShutdown();
 
 	SaveSessionTime(s_disc_serial);
 	s_elf_override = {};
+	s_no_disc_serial = {};
+	s_no_disc_crc = 0;
 	s_game_settings_override = {};
 	ClearELFInfo();
 	CDVDsys_ClearFiles();
@@ -2337,6 +2542,7 @@ void VMManager::Shutdown(bool save_resume_state)
 
 	FPControlRegister::SetCurrent(FPControlRegister::GetDefault());
 
+	IopThread::StopThread();
 	Patch::UnloadPatches();
 	R3000A::ioman::reset();
 	vtlb_Shutdown();
@@ -2386,6 +2592,8 @@ void VMManager::Shutdown(bool save_resume_state)
 
 	// clear out any potentially-incorrect settings from the last game
 	LoadSettings();
+	// (the global setting may have been changed while the game ran: that is not a change made with no VM)
+	vuAotNoteGlobalSetting(GetGlobalVuAot());
 }
 
 bool VMManager::RequestReset()
@@ -2426,6 +2634,8 @@ void VMManager::Reset()
 	if (!GSDumpReplayer::IsReplayingDump() && Achievements::ResetHardcoreMode(false))
 		ApplySettings();
 
+	IopThread::VmHold iop_hold;
+
 	vu1Thread.WaitVU();
 	vu1Thread.Reset();
 	MTGS::WaitGS();
@@ -2439,10 +2649,22 @@ void VMManager::Reset()
 
 	mmap_ResetBlockTracking();
 	memSetExtraMemMode(EmuConfig.Cpu.ExtraMemory);
+	vuAotResetStickyTripwire();
+	// The reset puts the IOP back in PS2 mode, so a VM that a PS1 game demoted to Off gets its IOP
+	// thread back. The mode is chosen before the recompilers are reset, which generates the EE
+	// dispatcher for it.
+	IopThread::ChooseModeForReset();
+	EECycleRate::SyncToConfigured();
+	EECycleRateSampler::OnLifecycleReset("VM reset");
 	Internal::ClearCPUExecutionCaches();
 	memBindConditionalHandlers();
 	SysMemory::Reset();
 	cpuReset();
+	IopThread::SyncThread();
+	IopThread::ResyncClocks();
+	// A thread that has just started is on the CPU thread's affinity until it is placed.
+	if (IopThread::PlacementToken() != s_iop_placement_token)
+		SetEmuThreadAffinities();
 	hwReset();
 	if (Arcade::IsActive())
 		ResetArcadeBoard();
@@ -2454,6 +2676,7 @@ void VMManager::Reset()
 	}
 
 	ResetFrameLimiter();
+	AutoTune::OnSceneChanged();
 
 	// If we were paused, state won't be resetting, so don't flip back to running.
 	if (s_state.load(std::memory_order_acquire) == VMState::Resetting)
@@ -2554,6 +2777,7 @@ bool VMManager::DoLoadState(const char* filename, Error* error)
 		return false;
 
 	Host::OnSaveStateLoaded(filename, true);
+	PadScript::OnStateLoaded();
 	if (g_InputRecording.isActive())
 	{
 		g_InputRecording.handleLoadingSavestate();
@@ -2561,6 +2785,11 @@ bool VMManager::DoLoadState(const char* filename, Error* error)
 	}
 
 	MemcardBusy::CheckSaveStateDependency();
+	AutoTune::OnSceneChanged();
+
+	// A state load replaces the guest wholesale, so every window of evidence about the one
+	// that was running describes a scene that is gone.
+	EECycleRateSampler::OnLifecycleReset("save-state load");
 	return true;
 }
 
@@ -2571,6 +2800,8 @@ void VMManager::DoSaveState(const char* filename, s32 slot_for_message, bool zip
 		error_callback(TRANSLATE_STR("VMManager", "Cannot save state while replaying a GS dump."));
 		return;
 	}
+
+	IopThread::VmHold iop_hold;
 
 	Error error;
 	std::unique_ptr<ArchiveEntryList> elist = SaveState_DownloadState(&error);
@@ -2862,6 +3093,14 @@ float VMManager::GetTargetSpeedForLimiterMode(LimiterModeType mode)
 
 void VMManager::UpdateTargetSpeed()
 {
+	// Captured before anything below is recomputed: most calls here (fullscreen toggle, vsync
+	// settings apply, ELF executed, FrameRateChanged) leave the deadline unchanged. The cycle-rate
+	// governor treats a moved deadline as a lifecycle reset, which costs it its chosen rate and a
+	// full warm-up.
+	const s64 old_limiter_ticks_per_frame = s_limiter_ticks_per_frame;
+	const float old_target_speed = s_target_speed;
+	const bool old_use_vsync_for_timing = s_use_vsync_for_timing;
+
 	const float frame_rate = GetFrameRate();
 	float target_speed = GetTargetSpeedForLimiterMode(s_limiter_mode);
 
@@ -2907,14 +3146,34 @@ void VMManager::UpdateTargetSpeed()
 		s_target_speed = target_speed;
 
 		MTGS::UpdateVSyncMode();
-		SPU2::OnTargetSpeedChanged();
+		{
+			// Empties the audio buffer and changes its rate and volume from the producer's side, which is the
+			// IOP thread's. Reached from the event test (a frame rate change), so a hold that never sleeps.
+			IopThread::VmHold iop_hold(IopThread::HoldKind::Emulation);
+			SPU2::OnTargetSpeedChanged();
+		}
 		ResetFrameLimiter();
+	}
+
+	// Only when the deadline actually moved or stopped existing: whatever the governor inferred
+	// from the old one no longer holds. If the limiter has gone unlimited or host-vsync paced,
+	// Throttle() will not close another window, so this is also the only chance to hand back a
+	// rate it had lowered.
+	if (s_limiter_ticks_per_frame != old_limiter_ticks_per_frame || s_target_speed != old_target_speed ||
+		s_use_vsync_for_timing != old_use_vsync_for_timing)
+	{
+		EECycleRateSampler::OnLifecycleReset("the frame limiter changed");
 	}
 }
 
 bool VMManager::IsTargetSpeedAdjustedToHost()
 {
 	return s_target_speed_synced_to_host;
+}
+
+bool VMManager::IsUsingVSyncForTiming()
+{
+	return s_use_vsync_for_timing;
 }
 
 float VMManager::GetFrameRate()
@@ -2931,24 +3190,42 @@ void VMManager::Internal::Throttle(bool vsync_start)
 {
 	if (s_target_speed == 0.0f || s_use_vsync_for_timing)
 	{
-		// Not frame-limiting this frame (unlimited / host-vsync pacing): invalidate the ADPF work
-		// period so no wall-time-with-wait duration is submitted.
-		PerformanceMetrics::AdpfPauseFrameWork();
+		// Not frame-limiting this frame (unlimited / host-vsync pacing): invalidate the frame-work
+		// period so no wall-time-with-wait duration is measured.
+		PerformanceMetrics::OnFrameWorkPaused();
+		EECycleRateSampler::OnFrameNotThrottled();
 		return;
 	}
 
-	// ADPF: close the active-work segment that just ended (before the limiter sleep below), then
-	// re-open one AFTER the sleep. The frame's two segments are reported together at the vsync-end
-	// wait. The ScopedGuard fires on EVERY exit past here — including the missed-frame early
-	// return — so measurement survives the can't-hit-target case.
-	PerformanceMetrics::AdpfEndWorkSegment(!vsync_start);
-	ScopedGuard adpf_begin_next_work([]() { PerformanceMetrics::AdpfBeginFrameWork(); });
+	const u64 iEnd = GetCPUTicks();
+
+	// Close the active-work segment that just ended (before the limiter sleep below), then re-open
+	// one after the sleep. A frame's work is the two segments, one per wait; `frame_end` marks the
+	// vsync-end wait that completes it. The ScopedGuard fires on every exit past here, including
+	// the missed-frame early return.
+	const u64 segment_ticks = PerformanceMetrics::OnFrameWorkSegmentComplete(iEnd, !vsync_start);
+	ScopedGuard begin_next_frame_work([]() { PerformanceMetrics::OnFrameWorkBegin(); });
 
 	const u64 uExpectedEnd =
 		s_limiter_frame_start +
 		(vsync_start ? (s_limiter_ticks_per_frame * 0.9) : s_limiter_ticks_per_frame); // Compute when we would expect this frame to end, assuming everything goes perfectly perfect.
-	const u64 iEnd = GetCPUTicks(); // The current tick we actually stopped on.
 	const s64 sDeltaTime = iEnd - uExpectedEnd; // The diff between when we stopped and when we expected to.
+
+	// The frame's segment boundary for the dynamic EE cycle-rate governor and auto-tune's tally.
+	// It sits before the sleep so the governor's "active" time excludes the wait for the deadline,
+	// and before the missed-frame return because an overrun frame is the one both most need to see.
+	//
+	// This is the only place a frame is judged late (Late or worse for the governor, Overran for
+	// auto-tune). The verdict comes from the vsync-end wait against the full-frame deadline. The
+	// vsync-start wait's deadline is 0.9 of that and says nothing about the frame, except when it
+	// overran by a whole frame: the missed-frame branch below moves the frame start forward, and
+	// the vsync-end verdict would then be taken against the moved deadline.
+	EECycleRateLateness lateness = EECycleRateLateness::OnTime;
+	if (sDeltaTime >= s_limiter_ticks_per_frame)
+		lateness = EECycleRateLateness::Overran;
+	else if (!vsync_start && sDeltaTime >= 0)
+		lateness = EECycleRateLateness::Late;
+	EECycleRateSampler::OnSegmentThrottled(segment_ticks, static_cast<u64>(s_limiter_ticks_per_frame), !vsync_start, lateness);
 
 	// If frame ran too long...
 	if (sDeltaTime >= s_limiter_ticks_per_frame)
@@ -2984,6 +3261,11 @@ void VMManager::Internal::Throttle(bool vsync_start)
 	}
 }
 
+bool VMManager::Internal::IsFrameAdvancing()
+{
+	return s_frame_advance_count > 0;
+}
+
 void VMManager::Internal::FrameRateChanged()
 {
 	UpdateTargetSpeed();
@@ -3002,12 +3284,21 @@ void VMManager::FrameAdvance(u32 num_frames /*= 1*/)
 		return;
 	}
 
+	EECycleRateSampler::OnLifecycleReset("frame advance");
 	s_frame_advance_count = num_frames;
 	SetState(VMState::Running);
 }
 
+bool VMManager::IsFrameAdvancing()
+{
+	return s_frame_advance_count > 0;
+}
+
 bool VMManager::ChangeDisc(CDVD_SourceType source, std::string path)
 {
+	// Reopens the disc backend and writes the CDVD tray state, which the IOP's CDVD code reads.
+	IopThread::VmHold iop_hold;
+
 	const CDVD_SourceType old_type = CDVDsys_GetSourceType();
 	const std::string old_path(CDVDsys_GetFile(old_type));
 
@@ -3131,7 +3422,8 @@ bool VMManager::IsDiscFileName(const std::string_view path)
 
 bool VMManager::IsLoadableFileName(const std::string_view path)
 {
-	return IsDiscFileName(path) || IsElfFileName(path) || IsGSDumpFileName(path) || IsBlockDumpFileName(path);
+	return IsDiscFileName(path) || IsElfFileName(path) || IsArcadeGameFileName(path) || IsGSDumpFileName(path) ||
+	       IsBlockDumpFileName(path);
 }
 
 #ifdef _WIN32
@@ -3335,10 +3627,11 @@ void VMManager::LogCPUCapabilities()
 	Console.WriteLn();
 
 #ifdef ARCH_ARM64
+	// Padding to a larger line than the CPU's only costs a few bytes. Padding to a
+	// smaller one lets two threads' data share a line, which is worth a warning.
 	const size_t runtime_cache_line_size = HostSys::GetRuntimeCacheLineSize();
-	if (__cachelinesize != runtime_cache_line_size)
+	if (__cachelinesize < runtime_cache_line_size)
 	{
-		// Not fatal, but does have performance implications.
 		WARNING_LOG(
 			"Cache line size mismatch. This build was compiled with {} byte lines, but the system has {} byte lines.",
 			__cachelinesize, runtime_cache_line_size);
@@ -3419,6 +3712,9 @@ void VMManager::UpdateCPUImplementations()
 
 void VMManager::Internal::ClearCPUExecutionCaches()
 {
+	// Resets the IOP's code cache with the rest, so the IOP must be held or not running.
+	IopThread::AssertHeldOrStopped();
+
 	Cpu->Reset();
 	psxCpu->Reset();
 
@@ -3475,6 +3771,7 @@ void VMManager::Execute()
 	if (std::exchange(s_cpu_implementation_changed, false))
 	{
 		// We need to switch the cpus out, and reset the new ones if so.
+		IopThread::VmHold iop_hold;
 		UpdateCPUImplementations();
 		Internal::ClearCPUExecutionCaches();
 		vtlb_ResetFastmem();
@@ -3573,6 +3870,12 @@ const std::string& VMManager::Internal::GetELFOverride()
 	return s_elf_override;
 }
 
+VMState VMManager::Internal::GetStateForEventTest()
+{
+	// Relaxed: the caller adds the acquire as a fence where it relies on the value (_cpuEventTest_Shared).
+	return s_state.load(std::memory_order_relaxed);
+}
+
 bool VMManager::Internal::IsExecutionInterrupted()
 {
 	return s_state.load(std::memory_order_relaxed) != VMState::Running || s_cpu_implementation_changed;
@@ -3601,11 +3904,17 @@ void VMManager::Internal::EntryPointCompilingOnCPUThread()
 	if (s_elf_executed)
 		return;
 
+	// Runs inside the EE JIT's compile of the entry point block, with the IOP thread alive. It applies the
+	// game's settings, writes the boot patches (IOP patch lines write IOP RAM) and resets the recompilers,
+	// the IOP's included, so the IOP is held for all of it.
+	IopThread::VmHold iop_hold;
+
 	const bool reset_speed_limiter = (EmuConfig.EnableFastBootFastForward && IsFastBootInProgress());
 
 	Console.WriteLn(
 		Color_StrongGreen, fmt::format("ELF {} with entry point at 0x{:08X} is executing.", s_elf_path, s_elf_entry_point));
 	s_elf_executed = true;
+	AutoTune::OnSceneChanged();
 
 	if (reset_speed_limiter)
 	{
@@ -3650,12 +3959,21 @@ void VMManager::Internal::VSyncOnCPUThread()
 	Achievements::FrameUpdate();
 
 	PollDiscordPresence();
+
+	AutoTune::OnVSync();
+
+#if defined(__linux__)
+	// A syscall the system's seccomp filter refused returned ENOSYS to its caller (see PageFaultHandler::Install).
+	for (int nr; (nr = PageFaultHandler::TakeRefusedSyscall()) >= 0;)
+		Console.Warning("Host: seccomp refused syscall %d; it returned ENOSYS.", nr);
+#endif
 }
 
 void VMManager::Internal::PollInputOnCPUThread()
 {
 	Host::PumpMessagesOnCPUThread();
 	InputManager::PollSources();
+	Autosave::OnPollInput();
 
 	if (EmuConfig.EnableRecordingTools)
 	{
@@ -3690,12 +4008,25 @@ void VMManager::CheckForCPUConfigChanges(const Pcsx2Config& old_config)
 	// file it works on can disagree about what a slot holds.
 	eeFprSyncSlotFormat();
 
-	// The VU program cache toggle (EnableVUProgramCache) is picked up by the
-	// mVUreset that ClearCPUExecutionCaches triggers below — recording and the
-	// disk cache are re-synced there from the live config, so no explicit sync
-	// is needed here.
+	// The IOP thread mode may have changed, and the EE JIT's dispatcher is generated for the mode in
+	// effect, so it is chosen before the caches are reset below.
+	IopThread::OnCpuConfigChanged();
+
+	// The VU program cache toggle (EnableVUProgramCache, and EnableVUAot, which
+	// turns the cache on) is picked up by the mVUreset that ClearCPUExecutionCaches
+	// triggers below — recording and the disk cache are re-synced there from the
+	// live config, so no explicit sync is needed here.
+	// A settings apply resolves the configured selector afresh; the governor's
+	// transient choice does not survive it, and the caches are going anyway.
+	EECycleRate::SyncToConfigured();
+	EECycleRateSampler::OnLifecycleReset("settings apply");
 	Internal::ClearCPUExecutionCaches();
 	memBindConditionalHandlers();
+
+	// The reset above has closed the disk cache if nothing asks for it any more and stopped its threads;
+	// what vu-aot saved is deleted now that nothing uses it.
+	vuAotSettingChanged(old_config.Cpu.Recompiler.EnableVUAot, EmuConfig.Cpu.Recompiler.EnableVUAot,
+		EmuConfig.Cpu.Recompiler.EnableVUProgramCache);
 
 	if (EmuConfig.Cpu.Recompiler.EnableFastmem != old_config.Cpu.Recompiler.EnableFastmem)
 		vtlb_ResetFastmem();
@@ -3851,8 +4182,13 @@ void VMManager::CheckForMiscConfigChanges(const Pcsx2Config& old_config)
 	// run is the usual way that happens) instead of trusting a config value that never changed.
 	ReloadPINE();
 
+	// The IOP thread starts and stops with a settings change (CheckForCPUConfigChanges ran first), and a thread
+	// that has just started is on the CPU thread's affinity until it is placed. It also counts as one of the
+	// threads to place, so the others' places can change with it.
 	if (HasValidVM() && (EmuConfig.EnableThreadPinning != old_config.EnableThreadPinning ||
-							(s_thread_affinities_set && EmuConfig.Speedhacks.vuThread != old_config.Speedhacks.vuThread)))
+							EmuConfig.EnablePrimeCorePlacement != old_config.EnablePrimeCorePlacement ||
+							((s_thread_affinities_set || EmuConfig.EnableThreadPinning) && EmuConfig.Speedhacks.vuThread != old_config.Speedhacks.vuThread) ||
+							IopThread::PlacementToken() != s_iop_placement_token))
 	{
 		SetEmuThreadAffinities();
 	}
@@ -3876,6 +4212,15 @@ void VMManager::CheckForConfigChanges(const Pcsx2Config& old_config)
 		CheckForDEV9ConfigChanges(old_config);
 		CheckForMemoryCardConfigChanges(old_config);
 		USB::CheckForConfigChanges(old_config);
+	}
+	else if (GetState() == VMState::Shutdown)
+	{
+		// The desktop settings window and Big Picture apply settings with no VM too. Nothing is running to
+		// reset, but turning vu-aot off still clears what it saved. The test is a change of the global
+		// setting since it was last seen with no VM, not old_config against the new one: after a failed
+		// boot old_config holds the game's settings layered over the global ones, and leaving a game must
+		// never clear the cache, which is shared between games.
+		vuAotNoVmSettingsApplied(GetGlobalVuAot(), EmuConfig.Cpu.Recompiler.EnableVUProgramCache);
 	}
 
 	// For the big picture UI, we still need to update GS settings, since it's running,
@@ -4045,9 +4390,7 @@ void VMManager::EnforceAchievementsChallengeModeSettings()
 	EmuConfig.GS.FrameratePAL = Pcsx2Config::GSOptions::DEFAULT_FRAME_RATE_PAL;
 
 	// You can overclock, but not underclock (since that might slow down the game and make it easier).
-	EmuConfig.Speedhacks.EECycleRate =
-		std::max<decltype(EmuConfig.Speedhacks.EECycleRate)>(EmuConfig.Speedhacks.EECycleRate, 0);
-	EmuConfig.Speedhacks.EECycleSkip = 0;
+	EmuConfig.Speedhacks.ClampForHardcoreMode();
 }
 
 void VMManager::LogUnsafeSettingsToConsole(const std::string& messages)
@@ -4073,6 +4416,10 @@ void VMManager::LogUnsafeSettingsToConsole(const std::string& messages)
 void VMManager::WarnAboutUnsafeSettings()
 {
 	if (!EmuConfig.WarnAboutUnsafeSettings)
+		return;
+
+	// Auto-tune applies settings six to nine times in a convergence; a toast for each would bury its own message.
+	if (AutoTune::IsApplyingSettings())
 		return;
 
 	std::string messages;
@@ -4480,32 +4827,33 @@ static std::vector<u32> GetProcessorWeights()
 	return weights;
 }
 
-// Every processor within PERF_CLUSTER_RATIO of the fastest one. Deliberately NOT "the cluster
-// owning the fastest core": cpuinfo starts a new cluster whenever max_frequency differs, so on
-// any 1+3+4 or 1+2+2+3 flagship the prime core is a cluster of ONE, and confining EE/VU/GS to
-// a single core is far worse than not confining them at all. Ranking by capacity puts the prime
-// and the big cores in one mask, which is the grouping a human means by "performance cores".
-static u64 GetPerformanceCoresMask()
+// Reads each processor's capacity and hands the table to IopThread::PerformanceMask, which decides the tier
+// (and says why it is not simply the fastest cluster).
+static std::vector<IopThread::CpuCapacity> ReadCpuCapacities()
 {
 	const std::vector<u32> weights = GetProcessorWeights();
-	const u32 peak = weights.empty() ? 0 : *std::max_element(weights.begin(), weights.end());
-	if (peak == 0)
-		return 0; // Indistinguishable cores — caller must not confine.
-
-	// 0.75 keeps a 4x A715 @ 855 tier with an X3 @ 1024 (0.83), while dropping an A510 @ 280
-	// (0.27). Mid tiers on 1+2+2+3 parts sit around 0.80-0.90 and are kept on purpose.
-	constexpr double PERF_CLUSTER_RATIO = 0.75;
-	const u32 threshold = static_cast<u32>(static_cast<double>(peak) * PERF_CLUSTER_RATIO);
-
-	u64 mask = 0;
+	std::vector<IopThread::CpuCapacity> cpus;
+	cpus.reserve(weights.size());
 	for (u32 i = 0; i < weights.size(); i++)
 	{
 		const cpuinfo_processor* proc = cpuinfo_get_processor(i);
-		if (!proc || proc->smt_id != 0 || weights[i] < threshold)
+		if (!proc)
 			continue;
-		mask |= static_cast<u64>(1) << GetProcessorIdForProcessor(proc);
+		cpus.push_back({GetProcessorIdForProcessor(proc), weights[i], proc->smt_id == 0});
 	}
-	return mask;
+	return cpus;
+}
+
+static u64 GetPerformanceCoresMask()
+{
+	return IopThread::PerformanceMask(ReadCpuCapacities());
+}
+
+// The prime core and the rest of the performance tier, empty when the host has no single core that clearly outruns
+// the others (IopThread::PrimeCoreSplit says what clearly means).
+static IopThread::PrimeSplit GetPrimeCoreSplit()
+{
+	return IopThread::PrimeCoreSplit(ReadCpuCapacities());
 }
 #endif
 
@@ -4539,17 +4887,17 @@ static u64 ClusterMaskForProcessorMask(u64 processor_mask)
 
 // Where the back thread goes when the MTGS (front) thread is confined to gs_mask and the
 // processors in occupied are pinned to other busy emu threads. Every draw crosses between
-// front and back through a shared ring, so the back wants the front's cache: measured on the
-// M2 (Spider-Man 3, 2x), back on the front's P-cluster 8.6 ms/frame, the other P-cluster
-// 11.5-12.0 ms, an E-core 22-23 ms. So, in order: the rest of the front's cluster if it is in
-// the performance tier, then the rest of the tier, each first without the occupied processors
-// and then with them. Never the front's own core(s) while anything else is left: both threads
-// are busy, and a back thread allowed onto a single-core front's core gets migrated there
-// whenever the front sleeps and then preempted by every front wake (SD865, front pinned to
-// one core: 560-930 back preemptions per frame against ~2). If the topology gives no answer,
-// every processor except the front's; 0 (unpinned) only when there is nothing else.
-static u64 ChooseGSBackThreadAffinity(u64 gs_mask, u64 occupied)
+// front and back through a shared ring, so the back wants the front's cache. So, in order: the
+// rest of the front's cluster if it is in the performance tier, then the rest of the tier, each
+// first without the occupied processors and then with them. Never the front's own core(s) while
+// anything else is left: both threads are busy, and a back thread allowed onto a single-core
+// front's core gets migrated there whenever the front sleeps and then preempted by every front
+// wake. If the topology gives no answer, every processor except the front's; 0 (unpinned) only
+// when there is nothing else.
+static u64 ChooseGSBackThreadAffinity(u64 gs_mask, u64 occupied, bool* shares_busy_core = nullptr)
 {
+	if (shares_busy_core)
+		*shares_busy_core = false;
 	if (gs_mask == 0)
 		return 0;
 
@@ -4569,12 +4917,10 @@ static u64 ChooseGSBackThreadAffinity(u64 gs_mask, u64 occupied)
 			others |= static_cast<u64>(1) << GetProcessorIdForProcessor(proc);
 	}
 	others &= ~gs_mask;
-	for (const u64 candidate : {fast_cluster & ~occupied, fast_rest & ~occupied, fast_cluster, fast_rest, others})
-	{
-		if (candidate != 0)
-			return candidate;
-	}
-	return 0;
+	const GSBackThreadPlacement placement = GSPlaceBackThread(fast_cluster, fast_rest, others, occupied);
+	if (shares_busy_core)
+		*shares_busy_core = placement.shares_busy_core;
+	return placement.mask;
 }
 
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -4606,33 +4952,34 @@ static void InitializeProcessorList()
 	INFO_LOG("Processor count: {} cores, {} processors, {} clusters",
 		cpuinfo_get_cores_count(), cpuinfo_get_processors_count(), cpuinfo_get_clusters_count());
 
+	// Prioritize faster cores in heterogeneous CPUs, ignoring hyperthreads/SMT (they're not helpful for pinning).
+	// The order comes from the kernel's capacity table where there is one (IopThread::OrderProcessors says why the
+	// frequency cpuinfo reports is not enough).
 	const u32 processor_count = cpuinfo_get_processors_count();
-	std::vector<const cpuinfo_processor*> processors;
+#if defined(__linux__)
+	const std::vector<u32> capacities = GetProcessorWeights();
+#endif
+	std::vector<IopThread::CpuCapacity> cpus;
+	cpus.reserve(processor_count);
 	for (u32 i = 0; i < processor_count; i++)
 	{
-		// Ignore hyperthreads/SMT. They're not helpful for pinning.
 		const cpuinfo_processor* proc = cpuinfo_get_processor(i);
-		if (!proc || proc->smt_id != 0)
+		if (!proc)
 			continue;
 
-		processors.push_back(proc);
+		u32 capacity = 0;
+#if defined(__linux__)
+		capacity = (i < capacities.size()) ? capacities[i] : 0;
+#endif
+		cpus.push_back({GetProcessorIdForProcessor(proc), capacity, proc->smt_id == 0,
+			(proc->core ? static_cast<u64>(proc->core->frequency) : 0)});
 	}
-
-	// Prioritize faster cores in heterogeneous CPUs.
-	std::sort(processors.begin(), processors.end(),
-		[](const cpuinfo_processor* lhs, const cpuinfo_processor* rhs) {
-			return (lhs->core->frequency > rhs->core->frequency);
-		});
+	s_processor_list = IopThread::OrderProcessors(cpus);
 
 	SmallString str;
 	str.assign("Ordered processor list: ");
-	s_processor_list.reserve(processors.size());
-	for (const cpuinfo_processor* proc : processors)
-	{
-		const u32 proc_id = GetProcessorIdForProcessor(proc);
-		str.append_format("{}{}", (proc == processors.front()) ? "" : ", ", proc_id);
-		s_processor_list.push_back(proc_id);
-	}
+	for (size_t i = 0; i < s_processor_list.size(); i++)
+		str.append_format("{}{}", (i == 0) ? "" : ", ", s_processor_list[i]);
 	Console.WriteLn(str.view());
 }
 
@@ -4649,7 +4996,8 @@ void VMManager::SetHardwareDependentDefaultSettings(SettingsInterface& si)
 
 	Console.WriteLn(fmt::format("CPU cores count: {}", core_count));
 
-	if (core_count >= 3)
+	const bool mtvu = (core_count >= 3);
+	if (mtvu)
 	{
 		Console.WriteLn("  Enabling MTVU.");
 		si.SetBoolValue("EmuCore/Speedhacks", "vuThread", true);
@@ -4659,6 +5007,14 @@ void VMManager::SetHardwareDependentDefaultSettings(SettingsInterface& si)
 		Console.WriteLn("  Disabling MTVU.");
 		si.SetBoolValue("EmuCore/Speedhacks", "vuThread", false);
 	}
+
+	// The IOP thread starts on where the performance tier is two or three cores (IopThread::DefaultOnForHost has the
+	// rule and the measurement behind it), and off everywhere else. The MTVU setting just chosen counts in it.
+	const IopThread::HostCpuInfo host = IopThread::CurrentHostInfo();
+	const bool iop_thread = IopThread::DefaultOnForHost(host, mtvu);
+	Console.WriteLn(fmt::format("  {} the IOP thread ({} performance cores of {}).", iop_thread ? "Enabling" : "Leaving off",
+		host.performance_cores, host.total_cores));
+	si.SetBoolValue("EmuCore/Speedhacks", "iopThread", iop_thread);
 
 	const int extra_threads = (core_count > 3) ? 3 : 2;
 	Console.WriteLn(fmt::format("  Setting Extra Software Rendering Threads to {}.", extra_threads));
@@ -4670,11 +5026,23 @@ void VMManager::SetHardwareDependentDefaultSettings(SettingsInterface& si)
 	// on Apple Silicon under Asahi and Intel Alder Lake-class hybrid systems.
 	// SetEmuThreadAffinities already sorts processors by frequency, so pinning
 	// to indices 0..2 lands on the fastest cores.
+	//
+	// Not where the performance tier cannot hold the EE, GS and (with MTVU) VU1 threads: the ordered pin gives out the
+	// fastest processors first, so with two fast cores it puts the GS thread on a slow one (IopThread::OrderedPinAllowed).
 	if (cpuinfo_get_clusters_count() > 1 && core_count >= 3)
 	{
-		Console.WriteLn(fmt::format("  Heterogeneous CPU detected ({} clusters); enabling thread pinning.",
-			cpuinfo_get_clusters_count()));
-		si.SetBoolValue("EmuCore", "EnableThreadPinning", true);
+		if (IopThread::OrderedPinAllowed(VMManager::Internal::GetPerformanceCoreMask(), mtvu))
+		{
+			Console.WriteLn(fmt::format("  Heterogeneous CPU detected ({} clusters); enabling thread pinning.",
+				cpuinfo_get_clusters_count()));
+			si.SetBoolValue("EmuCore", "EnableThreadPinning", true);
+		}
+		else
+		{
+			Console.WriteLn(fmt::format("  Heterogeneous CPU detected ({} clusters), but its {} performance cores cannot hold the EE, GS{} "
+										"threads; leaving thread pinning off.",
+				cpuinfo_get_clusters_count(), host.performance_cores, mtvu ? " and VU1" : ""));
+		}
 	}
 }
 
@@ -4730,6 +5098,39 @@ void VMManager::SetHardwareDependentDefaultSettings(SettingsInterface& si)
 
 #endif
 
+u64 VMManager::Internal::GetPerformanceCoreMask()
+{
+#if defined(__linux__)
+	EnsureCPUInfoInitialized(); // callable before the VM exists: the settings defaults and migration ask it
+	return GetPerformanceCoresMask();
+#else
+	return 0; // no capacity source: the cores cannot be told apart, so Threaded is not offered
+#endif
+}
+
+u32 VMManager::Internal::GetPerformanceCoreCount()
+{
+	return static_cast<u32>(std::popcount(GetPerformanceCoreMask()));
+}
+
+bool VMManager::Internal::CanSplitGS()
+{
+#if defined(__linux__)
+	EnsureCPUInfoInitialized();
+	// EE, VU1, GS front and GS back, plus the IOP thread when it will run on a thread of its own (IopThread::GsSplitFits
+	// says why it takes a fifth core). The setting being on is not enough: it can be on (a player turned it on, or
+	// the game database did) on a host ResolveMode can never give Threaded (not ARM64, fewer than two performance cores,
+	// too few cores in total), and there the thread never exists and must not cost the split a core. The VM conditions are left at their defaults: this is a
+	// question about the host. For an arcade title, or while an IOP breakpoint is set, the thread is Off for that VM
+	// and the split is withheld anyway, which errs on the side of the measured result.
+	const bool iop_thread_threaded =
+		IopThread::ResolveMode(EmuConfig, IopThread::CurrentHostInfo(), IopThread::VmConditions{}) == IopThreadMode::Threaded;
+	return IopThread::GsSplitFits(GetPerformanceCoreCount(), cpuinfo_get_processors_count(), iop_thread_threaded);
+#else
+	return false;
+#endif
+}
+
 void VMManager::EnsureCPUInfoInitialized()
 {
 	std::call_once(s_processor_list_initialized, InitializeProcessorList);
@@ -4769,15 +5170,24 @@ void VMManager::Internal::SetGSBackThreadAffinity(u64 mask)
 	SetGSBackThreadAffinityLocked(mask);
 }
 
-u64 VMManager::Internal::PlaceGSBackThreadNearGSThread()
+// Where the MTGS thread is pinned now, and the processors the other busy emu threads are pinned to (with the MTGS
+// thread's own): the inputs of the back thread's placement.
+static void GetGSBackThreadPlacementInputs(u64* gs_mask, u64* occupied)
 {
-	EnsureCPUInfoInitialized();
 	const auto pinned = [](const Threading::ThreadHandle& h) -> u64 {
 		const u64 mask = h ? h.GetAffinity() : 0;
 		return (std::popcount(mask) == 1) ? mask : 0;
 	};
-	const u64 gs_mask = MTGS::GetThreadHandle() ? MTGS::GetThreadHandle().GetAffinity() : 0;
-	const u64 occupied = gs_mask | pinned(s_vm_thread_handle) | pinned(vu1Thread.GetThreadHandle());
+	*gs_mask = MTGS::GetThreadHandle() ? MTGS::GetThreadHandle().GetAffinity() : 0;
+	*occupied = *gs_mask | pinned(s_vm_thread_handle) | pinned(vu1Thread.GetThreadHandle()) |
+	            pinned(IopThread::g_thread.GetThreadHandle());
+}
+
+u64 VMManager::Internal::PlaceGSBackThreadNearGSThread()
+{
+	EnsureCPUInfoInitialized();
+	u64 gs_mask, occupied;
+	GetGSBackThreadPlacementInputs(&gs_mask, &occupied);
 #if defined(__linux__) || defined(_WIN32)
 	const u64 mask = ChooseGSBackThreadAffinity(gs_mask, occupied);
 #else
@@ -4785,6 +5195,20 @@ u64 VMManager::Internal::PlaceGSBackThreadNearGSThread()
 #endif
 	SetGSBackThreadAffinityLocked(mask);
 	return mask;
+}
+
+bool VMManager::Internal::GSBackThreadWouldShareBusyCore()
+{
+	EnsureCPUInfoInitialized();
+#if defined(__linux__) || defined(_WIN32)
+	u64 gs_mask, occupied;
+	GetGSBackThreadPlacementInputs(&gs_mask, &occupied);
+	bool shares = false;
+	ChooseGSBackThreadAffinity(gs_mask, occupied, &shares);
+	return shares;
+#else
+	return false; // The back thread is not pinned here, so it is not placed on anyone's processor.
+#endif
 }
 
 #if defined(__ANDROID__)
@@ -4798,8 +5222,157 @@ u64 VMManager::Internal::PlaceGSBackThreadNearGSThread()
 int g_android_affinity_mode = 7;
 #endif
 
+// The processors a concurrent IOP thread is confined to (IopThread::SlowCoresMask): everything outside the
+// performance tier. 0 when there is no such place, and whoever is placing the thread decides.
+static u64 GetIopThreadOutsideTierMask()
+{
+#if defined(__linux__)
+	VMManager::EnsureCPUInfoInitialized();
+	u64 all = 0;
+	const u32 count = cpuinfo_get_processors_count();
+	for (u32 i = 0; i < count; i++)
+	{
+		const cpuinfo_processor* proc = cpuinfo_get_processor(i);
+		if (proc && GetProcessorIdForProcessor(proc) < 64)
+			all |= static_cast<u64>(1) << GetProcessorIdForProcessor(proc);
+	}
+	return IopThread::SlowCoresMask(GetPerformanceCoresMask(), all, IopThread::PlacesThread());
+#else
+	return 0; // no capacity source here: the tier cannot be read
+#endif
+}
+
+// The IOP thread's place. The thread begins with the affinity of the thread that created it, which is the CPU
+// thread, and that may have been narrowed to one core, so a thread that exists is always given a mask explicitly
+// (0 meaning any processor) rather than left to inherit one. Without a thread there is nothing to place.
+//
+// On a host with slower cores the thread goes there whatever `mask` asks for, so no placement mode can put it on a
+// fast core. SlowCoresMask says why. `mask` only applies on a host with no slower core, or with no concurrent thread.
+static void SetIopThreadAffinity(u64 mask)
+{
+	if (!IopThread::g_thread.IsRunning())
+		return;
+
+	const u64 slow_cores = GetIopThreadOutsideTierMask();
+	if (slow_cores != 0)
+	{
+		mask = slow_cores;
+		INFO_LOG("IOP thread pinned outside the performance tier (mask 0x{:x})", mask);
+	}
+	IopThread::g_thread.GetThreadHandle().SetAffinity(mask);
+}
+
+// The prime core. On a part with one core clearly faster than the rest of its performance tier, the
+// thread the frame waits on should have that core to itself. Which thread that is changes with the game:
+// the GS back thread in a GS-heavy scene, the EE thread in an EE-bound one, the MTVU thread in a
+// VU1-heavy one. The kernel's own balancing puts the busiest single thread on the prime core, but with the
+// GS split on it does not keep the back thread there: the back thread shares the prime core with the EE
+// thread and changes processors about a hundred times a second. So while the GS back thread is running,
+// the busiest of EE, VU1, GS front and GS back gets the prime core alone and every other emulation thread
+// is kept to the rest of the tier. The choice is made from the usage figures PerformanceMetrics already
+// samples, with a margin and a streak (IopThread::PrimeArbiterUpdate) so equally busy threads do not
+// trade the core.
+//
+// It applies only where nothing placed the threads by hand: the unpinned Linux placement (which already
+// confines the GS threads to the tier) and Android's Performance Cores mode (the default). Pinned
+// placements and the ranked Android modes are the user's choice and are left alone.
+static std::mutex s_prime_mutex; // SetEmuThreadAffinities and the arbiter both write the threads' masks
+static IopThread::PrimeSplit s_prime_split; // set by SetEmuThreadAffinities when the arbiter applies to the placement it made
+static IopThread::PrimeArbiter s_prime_arbiter;
+static bool s_prime_engaged = false;
+static int s_prime_applied_owner = -1;
+static bool s_prime_disabled_by_host = false; // the gsrunner places threads by hand
+static struct
+{
+	u64 ee = 0, vu = 0, front = 0, iop = 0, back = 0;
+} s_prime_baseline;
+
+static void ApplyPrimeOwnerLocked(int owner)
+{
+	const u64 prime = s_prime_split.prime;
+	const u64 rest = s_prime_split.rest;
+	const auto mask_for = [&](int who) { return owner == who ? prime : rest; };
+	s_vm_thread_handle.SetAffinity(mask_for(IopThread::kPrimeEE));
+	if (EmuConfig.Speedhacks.vuThread)
+		vu1Thread.GetThreadHandle().SetAffinity(mask_for(IopThread::kPrimeVU));
+	MTGS::GetThreadHandle().SetAffinity(mask_for(IopThread::kPrimeGSFront));
+	SetGSBackThreadAffinityLocked(mask_for(IopThread::kPrimeGSBack));
+	if (IopThread::g_thread.IsRunning())
+		SetIopThreadAffinity(rest);
+	s_prime_applied_owner = owner;
+}
+
+static void DisengagePrimeLocked()
+{
+	if (!s_prime_engaged)
+		return;
+	s_vm_thread_handle.SetAffinity(s_prime_baseline.ee);
+	if (EmuConfig.Speedhacks.vuThread)
+		vu1Thread.GetThreadHandle().SetAffinity(s_prime_baseline.vu);
+	MTGS::GetThreadHandle().SetAffinity(s_prime_baseline.front);
+	SetGSBackThreadAffinityLocked(s_prime_baseline.back);
+	if (IopThread::g_thread.IsRunning())
+		SetIopThreadAffinity(s_prime_baseline.iop);
+	s_prime_engaged = false;
+	s_prime_applied_owner = -1;
+}
+
+void VMManager::Internal::DisablePrimeCorePlacement()
+{
+	std::unique_lock lock(s_prime_mutex);
+	DisengagePrimeLocked();
+	s_prime_split = {};
+	s_prime_disabled_by_host = true;
+}
+
+void VMManager::Internal::UpdatePrimeCorePlacement(const IopThread::PrimeLoad& load)
+{
+	std::unique_lock lock(s_prime_mutex);
+	if (s_prime_disabled_by_host || s_prime_split.prime == 0)
+		return;
+
+	// Only the split puts a second heavy thread beside the EE thread; with it off the kernel's placement is left alone.
+	if (!load.present[IopThread::kPrimeGSBack])
+	{
+		DisengagePrimeLocked();
+		return;
+	}
+
+	if (!s_prime_engaged)
+	{
+		s_prime_baseline.ee = s_vm_thread_handle.GetAffinity();
+		s_prime_baseline.vu = vu1Thread.GetThreadHandle().GetAffinity();
+		s_prime_baseline.front = MTGS::GetThreadHandle().GetAffinity();
+		s_prime_baseline.iop = IopThread::g_thread.IsRunning() ? IopThread::g_thread.GetThreadHandle().GetAffinity() : 0;
+		s_prime_baseline.back = s_gs_back_thread_affinity;
+		s_prime_arbiter = {};
+		s_prime_engaged = true;
+	}
+
+	const int owner = IopThread::PrimeArbiterUpdate(s_prime_arbiter, load);
+	if (owner != s_prime_applied_owner)
+	{
+		INFO_LOG("Prime core 0x{:x}: owner {} (busy EE {:.0f} VU {:.0f} GS {:.0f} GSB {:.0f}%)", s_prime_split.prime, owner,
+			load.busy[IopThread::kPrimeEE], load.busy[IopThread::kPrimeVU], load.busy[IopThread::kPrimeGSFront],
+			load.busy[IopThread::kPrimeGSBack]);
+		ApplyPrimeOwnerLocked(owner);
+	}
+}
+
 void VMManager::SetEmuThreadAffinities()
 {
+	// The arbiter's masks are the result of the last placement, which this call replaces; it engages again on its next
+	// window. Held for the whole call so the two never write the same thread at once.
+	std::unique_lock prime_lock(s_prime_mutex);
+	DisengagePrimeLocked(); // back to the placement that was in force before the arbiter took over
+	s_prime_split = {};
+
+	// The IOP thread runs beside the EE, so it is one more busy thread that wants a processor of its own. In
+	// Lockstep the two take strict turns and it does not. Remembered before anything below can return, so that
+	// the thread this call places is the one the token names.
+	const bool iop_thread = IopThread::PlacesThread();
+	s_iop_placement_token = IopThread::PlacementToken();
+
 #if defined(__ANDROID__)
 	// Android: never hard-pin the emu threads to fixed cores. Under Android's EAS
 	// scheduler the busiest thread (VU1 sits at ~99% in VU-bound titles like GoW2)
@@ -4825,6 +5398,7 @@ void VMManager::SetEmuThreadAffinities()
 		MTGS::GetThreadHandle().SetAffinity(0);
 		vu1Thread.GetThreadHandle().SetAffinity(0);
 		s_vm_thread_handle.SetAffinity(0);
+		SetIopThreadAffinity(0);
 		SetGSBackThreadAffinityLocked(0);
 		s_software_renderer_processor_list = {};
 		s_thread_affinities_set = false;
@@ -4839,6 +5413,7 @@ void VMManager::SetEmuThreadAffinities()
 		MTGS::GetThreadHandle().SetAffinity(0);
 		vu1Thread.GetThreadHandle().SetAffinity(0);
 		s_vm_thread_handle.SetAffinity(0);
+		SetIopThreadAffinity(0);
 		SetGSBackThreadAffinityLocked(0);
 		s_software_renderer_processor_list = {};
 		s_thread_affinities_set = false;
@@ -4860,24 +5435,36 @@ void VMManager::SetEmuThreadAffinities()
 		// can't be read, or the fast tier is too narrow, we do NOTHING rather than something
 		// harmful. Note this deliberately does NOT fall through to the ordered per-core path
 		// below; that path is the pinning this mode exists to avoid.
-		const u32 threads_to_place = android_mtvu ? 3 : 2;
-		if (perf_mask != 0 && static_cast<u32>(std::popcount(perf_mask)) >= threads_to_place)
+		const IopThread::TierPlan tier = IopThread::PlanTier(perf_mask, android_mtvu);
+		const u32 threads_to_place = tier.threads_to_place;
+		if (tier.tier_fits)
 		{
-			INFO_LOG("Affinity mode: Performance Cores (mask 0x{:x}, {} processors, mtvu={})",
-				perf_mask, std::popcount(perf_mask), android_mtvu ? 1 : 0);
+			INFO_LOG("Affinity mode: Performance Cores (mask 0x{:x}, {} processors, mtvu={}, iop thread={})",
+				perf_mask, std::popcount(perf_mask), android_mtvu ? 1 : 0, iop_thread ? 1 : 0);
 			s_vm_thread_handle.SetAffinity(perf_mask);
 			MTGS::GetThreadHandle().SetAffinity(perf_mask);
 			vu1Thread.GetThreadHandle().SetAffinity(android_mtvu ? perf_mask : 0);
+			SetIopThreadAffinity(perf_mask);
 			// The GS back thread (GS multi-threading) is busy 50-100% of the frame in GS-heavy
 			// titles, so it joins the tier only when the tier has a processor for it as well;
 			// otherwise it stays unpinned. It is placed separately so that it can never cost the
 			// other threads their placement. Set whether or not multi-threading is on: the mask
 			// is only used if a back thread starts.
-			const bool back_fits = static_cast<u32>(std::popcount(perf_mask)) >= threads_to_place + 1;
+			const bool back_fits = tier.back_thread_fits;
 			INFO_LOG("  GS back thread {}", back_fits ? "shares the performance cores" :
 														"left unpinned (no processor left for it in the tier)");
 			SetGSBackThreadAffinityLocked(back_fits ? perf_mask : 0);
 			s_thread_affinities_set = true;
+			// With the GS back thread running, the busiest thread gets the prime core alone (see the prime core block above).
+			// Only a part with one core clearly faster than the rest of its tier has a prime core to give; where the
+			// fast cores are close in capacity there is none, and the scheduler keeps placing the threads.
+			if (EmuConfig.EnablePrimeCorePlacement)
+			{
+				s_prime_split = GetPrimeCoreSplit();
+				if (s_prime_split.prime != 0)
+					INFO_LOG("Prime core 0x{:x} goes to the busiest thread while the GS back thread runs (rest of the tier 0x{:x})",
+						s_prime_split.prime, s_prime_split.rest);
+			}
 			// Already a whole tier — hand it to helper threads unchanged.
 			s_perf_cluster_mask.store(perf_mask, std::memory_order_relaxed);
 			return;
@@ -4889,6 +5476,7 @@ void VMManager::SetEmuThreadAffinities()
 		MTGS::GetThreadHandle().SetAffinity(0);
 		vu1Thread.GetThreadHandle().SetAffinity(0);
 		s_vm_thread_handle.SetAffinity(0);
+		SetIopThreadAffinity(0);
 		SetGSBackThreadAffinityLocked(0);
 		s_software_renderer_processor_list = {};
 		s_thread_affinities_set = false;
@@ -4897,21 +5485,17 @@ void VMManager::SetEmuThreadAffinities()
 	}
 
 	// Modes 1-6: explicit EE/VU/GS priority over s_processor_list, which is ordered fastest
-	// core first. Rows are {ee_rank, vu_rank, gs_rank}; the row order matches the UI order.
+	// core first. The ranks are the rows of IopThread::PlanRanks, in the UI's order:
 	//   1 EE>VU>GS   2 EE>GS>VU   3 VU>EE>GS   4 VU>GS>EE   5 GS>EE>VU   6 GS>VU>EE
-	static constexpr int kAffinityRanks[6][3] = {
-		{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {2, 0, 1}, {1, 2, 0}, {2, 1, 0},
-	};
-	const int mode_row = std::clamp(g_android_affinity_mode, 1, 6) - 1;
-	int ee_rank = kAffinityRanks[mode_row][0];
-	int vu_rank = kAffinityRanks[mode_row][1];
-	int gs_rank = kAffinityRanks[mode_row][2];
-
-	// With MTVU off there is no VU thread to place, so let GS inherit VU's slot when VU
-	// ranked higher — otherwise the faster core sits idle. Mirrors the desktop path's
-	// "steal vu's thread if mtvu is off".
-	if (!android_mtvu && vu_rank < gs_rank)
-		gs_rank = vu_rank;
+	// With MTVU off there is no VU thread to place, so GS inherits VU's slot when VU ranked
+	// higher — otherwise the faster core sits idle. Mirrors the desktop path's "steal vu's
+	// thread if mtvu is off". The IOP thread takes the first rank none of the others uses.
+	// An IOP thread bound for the slow cores takes no rank from this list, which is fastest first.
+	const bool iop_takes_rank = iop_thread && GetIopThreadOutsideTierMask() == 0;
+	const IopThread::RankPlan ranks = IopThread::PlanRanks(g_android_affinity_mode, android_mtvu, iop_takes_rank, s_processor_list.size());
+	const int ee_rank = ranks.ee;
+	const int vu_rank = ranks.vu;
+	const int gs_rank = ranks.gs;
 
 	// cpuinfo frequently reports fewer usable processors than ranks; clamp rather than
 	// running off the end of the list.
@@ -4922,21 +5506,25 @@ void VMManager::SetEmuThreadAffinities()
 
 	const u64 android_ee_affinity = affinity_for_rank(ee_rank);
 	const u64 android_gs_affinity = affinity_for_rank(gs_rank);
-	INFO_LOG("Affinity mode {}: EE rank {} (0x{:x}), VU rank {}, GS rank {} (0x{:x}), mtvu={}",
+	// The IOP thread is never clamped onto another thread's processor: a list with no rank left for it leaves it
+	// to the scheduler.
+	const u64 android_iop_affinity = ranks.iop >= 0 ? affinity_for_rank(ranks.iop) : 0;
+	INFO_LOG("Affinity mode {}: EE rank {} (0x{:x}), VU rank {}, GS rank {} (0x{:x}), IOP rank {} (0x{:x}), mtvu={}",
 		g_android_affinity_mode, ee_rank, android_ee_affinity, vu_rank, gs_rank,
-		android_gs_affinity, android_mtvu ? 1 : 0);
+		android_gs_affinity, ranks.iop, android_iop_affinity, android_mtvu ? 1 : 0);
 
 	s_vm_thread_handle.SetAffinity(android_ee_affinity);
 	MTGS::GetThreadHandle().SetAffinity(android_gs_affinity);
 	const u64 android_vu_affinity = android_mtvu ? affinity_for_rank(vu_rank) : 0;
 	vu1Thread.GetThreadHandle().SetAffinity(android_vu_affinity);
+	SetIopThreadAffinity(android_iop_affinity);
 	const u64 android_gs_back_affinity = ChooseGSBackThreadAffinity(
-		android_gs_affinity, android_ee_affinity | android_gs_affinity | android_vu_affinity);
+		android_gs_affinity, android_ee_affinity | android_gs_affinity | android_vu_affinity | android_iop_affinity);
 	INFO_LOG("  GS back thread may run on 0x{:x}", android_gs_back_affinity);
 	SetGSBackThreadAffinityLocked(android_gs_back_affinity);
 	s_thread_affinities_set = true;
 	s_perf_cluster_mask.store(
-		ClusterMaskForProcessorMask(android_ee_affinity | android_gs_affinity | android_vu_affinity),
+		ClusterMaskForProcessorMask(android_ee_affinity | android_gs_affinity | android_vu_affinity | android_iop_affinity),
 		std::memory_order_relaxed);
 	return;
 #else
@@ -4944,14 +5532,14 @@ void VMManager::SetEmuThreadAffinities()
 	// pinning off, and a VM boot with pinning off is exactly the call a toggle check would skip.
 	// Threads we never narrowed are left alone, so a mask inherited from taskset survives.
 	const bool vm_running = (GetState() != VMState::Shutdown);
-	const bool new_pin_enable = (vm_running && EmuConfig.EnableThreadPinning);
+	const bool pin_requested = (vm_running && EmuConfig.EnableThreadPinning);
 	const bool was_pinned = s_thread_affinities_set;
 	static bool s_gs_tier_confined = false;
 
 	// Track whether pinning is *currently effective*, not just EmuConfig.EnableThreadPinning
 	// (matches refresh-experimental — a shutdown call with pinning enabled must not leave this
 	// flag true while the affinity + SW-renderer proc list get cleared).
-	s_thread_affinities_set = new_pin_enable;
+	s_thread_affinities_set = pin_requested;
 
 	EnsureCPUInfoInitialized();
 
@@ -4962,6 +5550,22 @@ void VMManager::SetEmuThreadAffinities()
 	}
 
 	const bool mtvu = EmuConfig.Speedhacks.vuThread;
+
+	// The ordered pin hands out the fastest processors first: EE, VU1, GS. On a performance tier of two that puts the GS
+	// thread on a slow core, and measured on two fast cores it lost 30 to 45% speed whether or not the IOP thread ran.
+	// Where the tier can be read and cannot hold those threads, fall back to the unpinned placement below, as Android's
+	// Performance Cores mode does (IopThread::OrderedPinAllowed).
+	const u64 perf_mask = Internal::GetPerformanceCoreMask();
+	const bool tier_too_narrow = pin_requested && !IopThread::OrderedPinAllowed(perf_mask, mtvu);
+	if (tier_too_narrow)
+	{
+		INFO_LOG("Thread pinning is on, but the performance tier has {} core(s) and the EE, GS{} threads need {}: not pinning them in "
+				 "order, using the unpinned placement instead.",
+			std::popcount(perf_mask), mtvu ? " and VU1" : "", mtvu ? 3 : 2);
+	}
+	const bool new_pin_enable = pin_requested && !tier_too_narrow;
+	s_thread_affinities_set = new_pin_enable;
+
 	if (!new_pin_enable || s_processor_list.size() < (mtvu ? 3 : 2))
 	{
 		if (new_pin_enable)
@@ -4971,20 +5575,39 @@ void VMManager::SetEmuThreadAffinities()
 		{
 			vu1Thread.GetThreadHandle().SetAffinity(0);
 			s_vm_thread_handle.SetAffinity(0);
+			SetIopThreadAffinity(0);
+		}
+		else if (GetIopThreadOutsideTierMask() != 0)
+		{
+			// Unpinned: the IOP thread would float over the fast cores beside the EE, GS and VU1 threads
+			// (IopThread::SlowCoresMask says why that is wrong), so it is placed outside the tier. A host with no
+			// slower core, or with no IOP thread, gets no mask here and is left as it was.
+			SetIopThreadAffinity(0);
 		}
 		s_software_renderer_processor_list = {};
 
 		// With pinning off, the GS front and back threads still stay off the slow tier of a
-		// big.LITTLE part: a back thread on an M2 E-core measured 22-23 ms/frame against 8.6 ms
-		// on a P-core, and Stuntman unpinned put it on E-cores for 46-88% of its cycles. Both
-		// get the same mask so the pair stays consistent. EE and VU are left to the scheduler.
+		// big.LITTLE part, where the back thread runs far slower and an unpinned scheduler tends
+		// to put it. Both get the same mask so the pair stays consistent. EE and VU are left to
+		// the scheduler.
 #if defined(__linux__)
 		const u64 gs_tier = vm_running ? GetUnpinnedGSTierMask() : 0;
 #else
 		const u64 gs_tier = 0;
 #endif
 		if (gs_tier != 0)
+		{
 			INFO_LOG("Thread pinning off: GS thread and GS back thread confined to the performance tier 0x{:x}", gs_tier);
+#if defined(__linux__)
+			if (EmuConfig.EnablePrimeCorePlacement)
+			{
+				s_prime_split = GetPrimeCoreSplit();
+				if (s_prime_split.prime != 0)
+					INFO_LOG("Prime core 0x{:x} goes to the busiest thread while the GS back thread runs (rest of the tier 0x{:x})",
+						s_prime_split.prime, s_prime_split.rest);
+			}
+#endif
+		}
 		if (gs_tier != 0 || was_pinned || s_gs_tier_confined)
 			MTGS::GetThreadHandle().SetAffinity(gs_tier);
 		SetGSBackThreadAffinityLocked(gs_tier);
@@ -4993,10 +5616,12 @@ void VMManager::SetEmuThreadAffinities()
 	}
 	s_gs_tier_confined = false;
 
-	// steal vu's thread if mtvu is off
-	const u32 ee_index = s_processor_list[0];
-	const u32 vu_index = s_processor_list[1];
-	const u32 gs_index = s_processor_list[mtvu ? 2 : 1];
+	// steal vu's thread if mtvu is off; the IOP thread, when it runs beside the EE, takes the next slot
+	// An IOP thread bound for the slow cores takes no slot from this list, which is fastest first.
+	const IopThread::OrderedPlan plan = IopThread::PlanOrdered(s_processor_list.size(), mtvu, iop_thread && GetIopThreadOutsideTierMask() == 0);
+	const u32 ee_index = s_processor_list[plan.ee];
+	const u32 vu_index = s_processor_list[plan.vu];
+	const u32 gs_index = s_processor_list[plan.gs];
 	INFO_LOG("Processor order assignment: EE={}, VU={}, GS={}", ee_index, vu_index, gs_index);
 
 	const u64 ee_affinity = static_cast<u64>(1) << ee_index;
@@ -5018,7 +5643,19 @@ void VMManager::SetEmuThreadAffinities()
 	INFO_LOG("  GS thread is on processor {} (0x{:x})", gs_index, gs_affinity);
 	MTGS::GetThreadHandle().SetAffinity(gs_affinity);
 
-	const u64 occupied = ee_affinity | gs_affinity | (mtvu ? (static_cast<u64>(1) << vu_index) : 0);
+	// A thread that exists but has no slot (Lockstep, or a list with none left) is released rather than left on the
+	// EE's processor, which it inherited.
+	const u64 iop_affinity = plan.iop >= 0 ? (static_cast<u64>(1) << s_processor_list[plan.iop]) : 0;
+	if (IopThread::g_thread.IsRunning())
+	{
+		if (iop_affinity != 0)
+			INFO_LOG("  IOP thread is on processor {} (0x{:x})", s_processor_list[plan.iop], iop_affinity);
+		else
+			INFO_LOG("  IOP thread has no processor in this list");
+	}
+	SetIopThreadAffinity(iop_affinity);
+
+	const u64 occupied = ee_affinity | gs_affinity | iop_affinity | (mtvu ? (static_cast<u64>(1) << vu_index) : 0);
 #if defined(__linux__) || defined(_WIN32)
 	const u64 gs_back_affinity = ChooseGSBackThreadAffinity(gs_affinity, occupied);
 #else
@@ -5041,9 +5678,9 @@ void VMManager::SetEmuThreadAffinities()
 	// They should be in the same cluster as the main GS thread. If they're not, for example,
 	// we had 4 P cores and 6 E cores, let the OS schedule them instead.
 	s_software_renderer_processor_list.clear();
-	s_software_renderer_processor_list.reserve(s_processor_list.size() - (mtvu ? 3 : 2));
+	s_software_renderer_processor_list.reserve(s_processor_list.size() - plan.first_software_thread);
 	const u32 gs_cluster_id = cpuinfo_get_processor(gs_index)->cluster->cluster_id;
-	for (size_t i = mtvu ? 3 : 2; i < s_processor_list.size(); i++)
+	for (size_t i = plan.first_software_thread; i < s_processor_list.size(); i++)
 	{
 		const u32 proc_index = s_processor_list[i];
 		const u32 proc_cluster_id = cpuinfo_get_processor(proc_index)->cluster->cluster_id;
@@ -5078,6 +5715,8 @@ std::string VMManager::Internal::GetThreadPlacementDebug()
 	out += describe("VU", vu1Thread.GetThreadHandle());
 	out += ' ';
 	out += describe("GS", MTGS::GetThreadHandle());
+	out += ' ';
+	out += IopThread::g_thread.IsRunning() ? describe("IOP", IopThread::g_thread.GetThreadHandle()) : std::string("IOP=off");
 
 #if defined(__linux__) || defined(_WIN32)
 	if (cpuinfo_initialize())

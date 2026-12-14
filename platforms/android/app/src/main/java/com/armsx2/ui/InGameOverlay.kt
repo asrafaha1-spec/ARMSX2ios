@@ -3,6 +3,7 @@ package com.armsx2.ui
 import androidx.compose.runtime.mutableStateOf
 import com.armsx2.EmuState
 import com.armsx2.runtime.MainActivityRuntime
+import com.armsx2.config.AutoTuneStore
 import com.armsx2.config.ConfigStore
 import com.armsx2.config.Settings
 import com.armsx2.config.SettingsScope
@@ -93,8 +94,10 @@ object InGameOverlay {
      *  snapping back to the top. Keyed by EmulationMenuTab.name to avoid coupling to that enum. */
     val menuTabScroll = HashMap<String, Int>()
 
-    fun saveSettings(updated: Settings) {
+    fun saveSettings(changed: Settings) {
         val previous = settingsState.value
+        // Setting an auto-tuned value by hand in a game's settings turns auto-tune off for that game; global settings leave it alone.
+        val updated = if (settingsScope.value == SettingsScope.Game) AutoTuneStore.withAutoTuneOffForManualChange(previous, changed) else changed
         settingsState.value = updated
         // `previous` matters: it's how ConfigStore tells a field the user just changed in
         // Game scope from one they never touched, so setting a per-game value that happens
@@ -140,7 +143,11 @@ object InGameOverlay {
                         // player has taken back for this game.
                         NativeApp.reloadGameSettingsLayer()
                     }
-                    updated.applyTo()
+                    // Apply what is stored, not `updated`: in Game scope `updated` includes database values,
+                    // which would read as hand-set hardware fixes (UserHacks) and stop the database's GS fixes applying.
+                    val stored = currentSerial.value?.takeIf { settingsScope.value == SettingsScope.Game && it.isNotBlank() }
+                        ?.let { ConfigStore.resolveForGame(it) }
+                    (stored ?: updated).applyTo()
                 }
                 // ★ Re-assert the OSD MODE after the commit. The Minimal/Full/Off modes are a
                 // LIVE-only flag apply (deliberately not persisted, so they don't overwrite the
@@ -169,6 +176,16 @@ object InGameOverlay {
                 }
             }
         }
+
+        // A save can change more than the edited field (database fixes turned off, hardware fixes set by hand,
+        // a value put back at the database's own), so show what is stored rather than what was just edited.
+        if (settingsScope.value == SettingsScope.Game) {
+            currentSerial.value?.takeIf { it.isNotBlank() }?.let { serial ->
+                if (com.armsx2.config.GameDbOverrides.entriesFor(serial).isNotEmpty()) {
+                    settingsState.value = ConfigStore.resolveForDisplay(serial)
+                }
+            }
+        }
     }
 
     fun open() {
@@ -184,7 +201,7 @@ object InGameOverlay {
                 ?.substringBefore(" (")?.trim()?.takeIf(String::isNotBlank)
         currentSerial.value = serial
         settingsScope.value = if (serial == null) SettingsScope.Global else SettingsScope.Game
-        settingsState.value = ConfigStore.resolveForGame(serial)
+        settingsState.value = ConfigStore.resolveForDisplay(serial)
         frameLimitOn.value = settingsState.value.frameLimit.frameLimitEnable
         hardcoreOn.value = runCatching { NativeApp.isHardcoreMode() }.getOrDefault(false)
         if (MainActivityRuntime.eState.value != EmuState.STOPPED) MainActivityRuntime.pauseForOverlay()

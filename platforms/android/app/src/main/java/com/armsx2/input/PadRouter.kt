@@ -1,6 +1,9 @@
 package com.armsx2.input
 
 import android.view.InputDevice
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /**
  * Auto-assigns physical controllers to PS2 pad slots for local multiplayer.
@@ -28,6 +31,7 @@ object PadRouter {
     const val MAX_PADS = 8
     // Unified slot -> claimed Android deviceId (-1 = unclaimed).
     private val slots = IntArray(MAX_PADS) { -1 }
+    @Volatile private var directUsbSlots = 0
     @Volatile private var pad2Enabled = false
 
     /** Master gate. OFF (default) => classic 2-slot co-op (3rd+ pad folds to P1). ON =>
@@ -51,9 +55,9 @@ object PadRouter {
      * are -- an external pad and a handheld's built-in controller cannot be told apart by press
      * order alone. A pin overrides that for the pads it names and leaves the rest automatic.
      *
-     * Several pads can be pinned to one player, and all of them play as it: a handheld's own
-     * controls and a pad for the TV it is docked to, both player 1, with nothing to change when
-     * it docks. The live slot holds whichever of them pressed something last (its rumble).
+     * Several pads can be pinned to one player (e.g. a handheld's own controls and a pad for its
+     * docked TV) and all of them play as it. The live slot holds whichever pressed last; the
+     * player's rumble goes to all of them ([otherDevicesForPort]).
      */
     private val pinned = LinkedHashMap<String, Int>()
     private const val KEY_PINNED = "pad_router_pinned"
@@ -72,10 +76,30 @@ object PadRouter {
     private val rumbleModes = LinkedHashMap<String, RumbleMode>()
     private const val KEY_RUMBLE = "pad_router_rumble"
 
+    /**
+     * Every controller plays as player 1, whatever presses first and whatever is pinned.
+     *
+     * For one person on a handheld that gets docked: its own controls and a Bluetooth pad both
+     * drive player 1. Saved pins apply again once this is off.
+     */
+    private var allToPlayer1State by mutableStateOf(false)
+    val allToPlayer1: Boolean get() = allToPlayer1State
+    private const val KEY_ALL_P1 = "pad_router_all_p1"
+
+    fun setAllToPlayer1(on: Boolean) {
+        UsbPadInput.resetAll()
+        allToPlayer1State = on
+        reset()
+        com.armsx2.runtime.MainActivityRuntime.prefs.edit().putBoolean(KEY_ALL_P1, on).apply()
+    }
+
     /** Load pins and rumble choices from prefs. Safe to call more than once. */
     fun loadPins() {
         pinned.clear()
         rumbleModes.clear()
+        allToPlayer1State = runCatching {
+            com.armsx2.runtime.MainActivityRuntime.prefs.getBoolean(KEY_ALL_P1, false)
+        }.getOrDefault(false)
         runCatching {
             val raw = com.armsx2.runtime.MainActivityRuntime.prefs.getString(KEY_PINNED, null)
             if (raw != null) {
@@ -176,6 +200,23 @@ object PadRouter {
         return out.values.toList()
     }
 
+    /** True while any real gamepad or joystick is attached, a handheld's built-in pad included.
+     *  Virtual devices (the on-screen keyboard and the like, negative id) don't count. A pad the USB
+     *  takeover drives has no Android input device at all, so it is counted separately. Asks the OS
+     *  every time, so the answer is right straight after a hot-plug. */
+    fun hasPhysicalGamepad(): Boolean {
+        if (syntheticPads.isNotEmpty() || directUsbSlots != 0) return true
+        for (id in runCatching { InputDevice.getDeviceIds() }.getOrDefault(IntArray(0))) {
+            val dev = InputDevice.getDevice(id) ?: continue
+            if (dev.isVirtual) continue
+            val src = dev.sources
+            if ((src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+            ) return true
+        }
+        return false
+    }
+
     /**
      * A pad we deliver ourselves, and the slot it belongs to.
      *
@@ -184,17 +225,45 @@ object PadRouter {
      * into the `deviceId < 0` case below and always play as player 1, silently ignoring the slot
      * the user pinned -- which is the one thing the pin exists to control.
      */
-    @Volatile private var syntheticDeviceId: Int = 0
-    @Volatile private var syntheticPort: Int = 0
+    @Volatile private var syntheticPads: Map<Int, Int> = emptyMap()
 
     fun setSyntheticPad(deviceId: Int, port: Int) {
-        syntheticDeviceId = deviceId
-        syntheticPort = port.coerceIn(0, MAX_PADS - 1)
+        syntheticPads = syntheticPads + (deviceId to port.coerceIn(0, MAX_PADS - 1))
     }
 
-    fun clearSyntheticPad() {
-        syntheticDeviceId = 0
+    fun clearSyntheticPad(deviceId: Int) {
+        syntheticPads = syntheticPads - deviceId
     }
+
+    fun hasDirectUsbPad(port: Int): Boolean = directUsbSlots and (1 shl port) != 0
+
+    fun directUsbPadCount(): Int = Integer.bitCount(directUsbSlots)
+
+    /** USB reservations outlive VM resets because the input devices stay open across games. */
+    fun reserveDirectUsbSlot(candidates: List<Pad>): Int? {
+        val connected = connectedPads()
+        val available = (0 until activeSlotCount()).filter { port ->
+            !hasDirectUsbPad(port) && (port !in syntheticPads.values)
+        }
+        val port = available.firstOrNull { port ->
+            val assigned = slots[port]
+            val reservedByOther = connected.any { pad ->
+                pinned[pad.descriptor] == port && candidates.none { it.deviceId == pad.deviceId }
+            }
+            !reservedByOther &&
+                (assigned == -1 || InputDevice.getDevice(assigned) == null ||
+                    candidates.any { it.deviceId == assigned })
+        } ?: return null
+        directUsbSlots = directUsbSlots or (1 shl port)
+        return port
+    }
+
+    fun releaseDirectUsbSlot(port: Int) {
+        directUsbSlots = directUsbSlots and (1 shl port).inv()
+    }
+
+    fun defaultSyntheticPort(): Int =
+        if (allToPlayer1) 0 else (0 until activeSlotCount()).firstOrNull { !hasDirectUsbPad(it) } ?: 0
 
     /**
      * The controller that should answer for [port] when nothing has claimed it yet.
@@ -211,6 +280,7 @@ object PadRouter {
      */
     fun fallbackDeviceIdForPort(port: Int): Int {
         if (port !in slots.indices) return -1
+        if (allToPlayer1) return if (port == 0) connectedPads().firstOrNull()?.deviceId ?: -1 else -1
         val pins = pins()
         val free = connectedPads().filter { pins[it.descriptor] == null }
         if (free.isEmpty()) return -1
@@ -218,6 +288,22 @@ object PadRouter {
         var rank = 0
         for (p in 0 until port) if (p !in pinnedPorts) rank++
         return free.getOrNull(rank)?.deviceId ?: -1
+    }
+
+    /**
+     * The other controllers playing as [port] besides [primary], so that player's rumble reaches
+     * all of them: every connected pad pinned to it. Each still goes where its own rumble
+     * setting says ([rumbleMode]), Off included. One device per physical controller, never
+     * [primary]'s, and none for a pin Multitap does not arm.
+     */
+    fun otherDevicesForPort(port: Int, primary: Int): IntArray {
+        if (allToPlayer1 && port != 0) return IntArray(0)
+        if (!allToPlayer1 && (pinned.isEmpty() || port !in 0 until activeSlotCount())) return IntArray(0)
+        val primaryDescriptor = if (primary >= 0) descriptorOf(primary) else null
+        return connectedPads()
+            .filter { (allToPlayer1 || pinned[it.descriptor] == port) && it.descriptor != primaryDescriptor }
+            .map { it.deviceId }
+            .toIntArray()
     }
 
     /** Fired exactly once, the first time the 2nd controller (slot 1 = P2 main) joins,
@@ -262,6 +348,14 @@ object PadRouter {
     fun deviceIdForPort(port: Int): Int {
         if (port !in slots.indices) return -1
 
+        // Everything on player 1: the controller that pressed something last answers for it.
+        if (allToPlayer1) {
+            if (port != 0) return -1
+            val live = slots[0]
+            if (live >= 0 && runCatching { InputDevice.getDevice(live) }.getOrNull() != null) return live
+            return -1
+        }
+
         // A PIN OUTRANKS A CLAIM. Slots are filled first-to-press, so a pad can auto-claim a
         // port before the user ever states a preference -- on a handheld the built-in pad
         // usually claims 0, pushing an external controller to 1. Reading the slot first meant
@@ -272,7 +366,7 @@ object PadRouter {
         // does not black-hole the port.
         //
         // Several pads can be pinned to one player: the one that pressed something last holds
-        // the live slot and answers, so the rumble follows the controller in the player's hands.
+        // the live slot and answers. The others get the player's rumble too (otherDevicesForPort).
         if (pinned.isNotEmpty()) {
             val live = slots[port]
             if (live >= 0) {
@@ -302,8 +396,22 @@ object PadRouter {
      * and non-gamepad nodes never claim a slot — they're treated as Player 1.
      */
     fun portForDevice(deviceId: Int): Int {
+        if (allToPlayer1) {
+            // Remembered as the last to press, so it answers for player 1 (deviceIdForPort). Only
+            // a real pad node: a DualSense's touchpad node is not where its motors are.
+            if (deviceId >= 0 && slots[0] != deviceId) {
+                val src = runCatching { InputDevice.getDevice(deviceId)?.sources }.getOrNull() ?: 0
+                if ((src and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+                    (src and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                ) slots[0] = deviceId
+            }
+            return 0
+        }
         // The USB takeover's synthetic id, which belongs to the slot it was started for.
-        if (deviceId != 0 && deviceId == syntheticDeviceId) return syntheticPort
+        syntheticPads[deviceId]?.let { port ->
+            if (port == 1 && !pad2Enabled) { pad2Enabled = true; onPlayer2Joined?.invoke() }
+            return port
+        }
         if (deviceId < 0) return 0
         // Fast path: already-claimed nodes (no InputDevice lookup).
         for (i in slots.indices) if (slots[i] == deviceId) return i
@@ -341,7 +449,7 @@ object PadRouter {
         for (i in 0 until maxSlots) {
             // A pinned slot belongs to its controller even while that controller is away;
             // handing it to the next pad to press a button is what the pin exists to prevent.
-            if (pinned.containsValue(i)) continue
+            if (pinned.containsValue(i) || hasDirectUsbPad(i)) continue
             if (slots[i] == -1) {
                 slots[i] = deviceId
                 if (i == 1 && !pad2Enabled) { pad2Enabled = true; onPlayer2Joined?.invoke() }

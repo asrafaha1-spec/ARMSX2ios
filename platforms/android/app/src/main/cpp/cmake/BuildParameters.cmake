@@ -18,6 +18,7 @@ option(ENABLE_QT_UI "Enables building the PCSX2 Qt interface." ON)
 option(ENABLE_GSRUNNER "Enables building the GSRunner by default.  It can still be built with `make pcsx2-gsrunner` otherwise." OFF)
 option(LTO_PCSX2_CORE "Enable LTO/IPO/LTCG on the subset of pcsx2 that benefits most from it but not anything else")
 option(USE_VTUNE "Plug VTUNE to profile GS JIT.")
+option(USE_PERF_JITDUMP "Emit Linux perf jitdump (jit-<pid>.dump) for recompiled JIT blocks; use with perf record/inject. Diagnostic builds only." OFF)
 option(PACKAGE_MODE "Use this option to ease packaging of PCSX2 (developer/distribution option)")
 option(BUNDLE_EMOJI_FONT "Bundles Noto Color Emoji for systems whose system emoji font isn't usable by freetype" ON)
 option(POSITION_INDEPENDENT_CODE "Generate position-independent code. It is recommended that you leave this on." ON)
@@ -159,12 +160,9 @@ elseif("${_PCSX2_TARGET_PROCESSOR}" STREQUAL "arm64" OR "${_PCSX2_TARGET_PROCESS
 	endif()
 
 	if(ANDROID)
-		set(ARMSX2_ANDROID_HOST_PAGE_SIZE "0x1000" CACHE STRING "Compile-time Android host page size for the PCSX2 core")
-		# Android 16K-page compatibility requires ELF segment alignment, and the
-		# PCSX2 ARM64 memory manager still needs its compile-time host page size to
-		# match the runtime kernel page size. Universal APK builds compile one
-		# emucore variant with 4K internal pages and one with 16K internal pages.
-		list(APPEND PCSX2_DEFS OVERRIDE_HOST_PAGE_SIZE=${ARMSX2_ANDROID_HOST_PAGE_SIZE})
+		# The host page size is read at load time (Pcsx2Defs.h), so one core runs
+		# on 4K and 16K kernels. The ELF segments are aligned to 16K so the
+		# library loads on a 16K kernel at all.
 		list(APPEND PCSX2_DEFS OVERRIDE_HOST_CACHE_LINE_SIZE=64)
 		add_link_options(
 			"LINKER:-z,max-page-size=16384"
@@ -263,6 +261,11 @@ if(USE_VTUNE)
 	list(APPEND PCSX2_DEFS ENABLE_VTUNE)
 endif()
 
+# common/Perf.cpp writes the jitdump on __linux__, which Android defines.
+if(USE_PERF_JITDUMP)
+	list(APPEND PCSX2_DEFS ENABLE_PERF_JITDUMP)
+endif()
+
 if(USE_OPENGL)
 	list(APPEND PCSX2_DEFS ENABLE_OPENGL)
 endif()
@@ -291,6 +294,12 @@ endif()
 
 if (USE_PGO_GENERATE OR USE_PGO_OPTIMIZE)
 	add_compile_options("-fprofile-dir=${CMAKE_SOURCE_DIR}/profile")
+	# An internal-linkage function (static, anonymous namespace) is recorded under
+	# the source path exactly as the compiler was given it, so a profile applies to
+	# those functions only from the path that made it. With this, only the file's
+	# base name is recorded. It is needed on both sides: a profile made without it
+	# is keyed by path, and a build that has it will not find them.
+	add_compile_options("SHELL:-mllvm -static-func-full-module-prefix=false")
 endif()
 
 if (USE_PGO_GENERATE)
@@ -312,8 +321,9 @@ if(USE_PGO_OPTIMIZE)
 	if(NOT ARMSX2_PGO_PROFILE)
 		set(ARMSX2_PGO_PROFILE "${CMAKE_SOURCE_DIR}/profile/armsx2.profdata")
 	endif()
-	add_compile_options("-fprofile-use=${ARMSX2_PGO_PROFILE}")
-	add_link_options("-fprofile-use=${ARMSX2_PGO_PROFILE}")
+	stage_pgo_profile("${ARMSX2_PGO_PROFILE}" ARMSX2_PGO_PROFILE_STAGED)
+	add_compile_options("-fprofile-use=${ARMSX2_PGO_PROFILE_STAGED}")
+	add_link_options("-fprofile-use=${ARMSX2_PGO_PROFILE_STAGED}")
 	add_compile_options(-Wno-error=profile-instr-out-of-date -Wno-error=profile-instr-unprofiled)
 endif()
 

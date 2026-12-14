@@ -6,12 +6,14 @@
 #include "GS/GS.h"
 #include "GS/GSUtil.h"
 #include "Achievements.h"
+#include "AutoTune/AutoTuneApplier.h"
 #include "GameList.h"
 #include "Host.h"
 #include "Host/AudioStream.h"
 #include "INISettingsInterface.h"
 #include "ImGui/FullscreenUI_Internal.h"
 #include "ImGui/ImGuiFullscreen.h"
+#include "ImGui/ImGuiFullscreen_Keyboard.h"
 #include "ImGui/ImGuiManager.h"
 #include "Input/InputManager.h"
 #include "MTGS.h"
@@ -215,6 +217,14 @@ void FullscreenUI::SetSettingsChanged(SettingsInterface* bsi)
 		s_game_settings_changed.store(true, std::memory_order_release);
 	else
 		s_settings_changed.store(true, std::memory_order_release);
+}
+
+void FullscreenUI::SetSettingsChanged(SettingsInterface* bsi, const char* section, const char* key)
+{
+	// Read from the base layer directly: callers hold the settings lock, which is not recursive.
+	if (IsEditingGameSettings(bsi))
+		AutoTune::DisableForManualChange(*bsi, section, key, Host::Internal::GetBaseSettingsLayer()->GetBoolValue("EmuCore", "AutoTune", false));
+	SetSettingsChanged(bsi);
 }
 
 bool FullscreenUI::GetEffectiveBoolSetting(SettingsInterface* bsi, const char* section, const char* key, bool default_value)
@@ -511,7 +521,7 @@ bool FullscreenUI::DrawToggleSetting(SettingsInterface* bsi, const char* title, 
 			bsi->DeleteValue(section, key);
 	}
 
-	SetSettingsChanged(bsi);
+	SetSettingsChanged(bsi, section, key);
 	return true;
 }
 
@@ -564,7 +574,7 @@ void FullscreenUI::DrawIntListSetting(SettingsInterface* bsi, const char* title,
 						bsi->SetIntValue(section, key, index + option_offset);
 					}
 
-					SetSettingsChanged(bsi);
+					SetSettingsChanged(bsi, section, key);
 				}
 
 				CloseChoiceDialog();
@@ -621,7 +631,7 @@ void FullscreenUI::DrawIntRangeSetting(SettingsInterface* bsi, const char* title
 			else
 				bsi->SetIntValue(section, key, dlg_value);
 
-			SetSettingsChanged(bsi);
+			SetSettingsChanged(bsi, section, key);
 		}
 
 		ImGui::PopStyleColor(7);
@@ -756,7 +766,7 @@ void FullscreenUI::DrawIntSpinBoxSetting(SettingsInterface* bsi, const char* tit
 			else
 				bsi->SetIntValue(section, key, dlg_value);
 
-			SetSettingsChanged(bsi);
+			SetSettingsChanged(bsi, section, key);
 		}
 
 		if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font, ImVec2(0.5f, 0.0f)))
@@ -824,7 +834,7 @@ void FullscreenUI::DrawFloatRangeSetting(SettingsInterface* bsi, const char* tit
 			else
 				bsi->SetFloatValue(section, key, dlg_value);
 
-			SetSettingsChanged(bsi);
+			SetSettingsChanged(bsi, section, key);
 		}
 
 		ImGui::PopStyleColor(7);
@@ -964,7 +974,7 @@ void FullscreenUI::DrawFloatSpinBoxSetting(SettingsInterface* bsi, const char* t
 			else
 				bsi->SetFloatValue(section, key, dlg_value);
 
-			SetSettingsChanged(bsi);
+			SetSettingsChanged(bsi, section, key);
 		}
 
 		if (MenuButtonWithoutSummary(FSUI_CSTR("OK"), true, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY, g_large_font, ImVec2(0.5f, 0.0f)))
@@ -1228,7 +1238,7 @@ void FullscreenUI::DrawStringListSetting(SettingsInterface* bsi, const char* tit
 						bsi->SetStringValue(section, key, option_values_copy[index].c_str());
 					}
 
-					SetSettingsChanged(bsi);
+					SetSettingsChanged(bsi, section, key);
 				}
 
 				CloseChoiceDialog();
@@ -1272,7 +1282,7 @@ void FullscreenUI::DrawStringListSetting(SettingsInterface* bsi, const char* tit
 						bsi->SetStringValue(section, key, raw_options[index].first.c_str());
 					}
 
-					SetSettingsChanged(bsi);
+					SetSettingsChanged(bsi, section, key);
 				}
 
 				CloseChoiceDialog();
@@ -1342,7 +1352,7 @@ void FullscreenUI::DrawFloatListSetting(SettingsInterface* bsi, const char* titl
 						bsi->SetFloatValue(section, key, option_values[index]);
 					}
 
-					SetSettingsChanged(bsi);
+					SetSettingsChanged(bsi, section, key);
 				}
 
 				CloseChoiceDialog();
@@ -1393,7 +1403,7 @@ void FullscreenUI::DrawEnumSetting(SettingsInterface* bsi, const char* title, co
 						bsi->SetStringValue(section, key, to_string_function(static_cast<DataType>(index)));
 					}
 
-					SetSettingsChanged(bsi);
+					SetSettingsChanged(bsi, section, key);
 				}
 
 				CloseChoiceDialog();
@@ -1651,6 +1661,8 @@ void FullscreenUI::SwitchToSettings()
 	s_game_settings_entry.reset();
 	s_game_settings_interface.reset();
 	s_game_settings_serial.clear();
+	s_game_settings_crc = 0;
+	s_game_autotune_lines.clear();
 	s_game_patch_list = {};
 	s_enabled_game_patch_cache = {};
 	s_game_cheats_list = {};
@@ -1665,8 +1677,10 @@ void FullscreenUI::SwitchToGameSettings(const std::string_view serial, u32 crc)
 {
 	s_game_settings_entry.reset();
 	s_game_settings_serial = serial;
+	s_game_settings_crc = crc;
 	s_game_settings_interface = std::make_unique<INISettingsInterface>(VMManager::GetGameSettingsPath(serial, crc));
 	s_game_settings_interface->Load();
+	RefreshGameAutoTuneLines();
 	PopulatePatchesAndCheatsList(serial, crc);
 	s_current_main_window = MainWindowType::Settings;
 	s_settings_page = SettingsPage::Summary;
@@ -1675,7 +1689,7 @@ void FullscreenUI::SwitchToGameSettings(const std::string_view serial, u32 crc)
 
 void FullscreenUI::SwitchToGameSettings()
 {
-	if (s_current_disc_serial.empty() || s_current_disc_crc == 0)
+	if (s_current_disc_serial.empty() || (s_current_disc_crc == 0 && !IsArcadeSessionActive()))
 		return;
 
 	auto lock = GameList::GetLock();
@@ -1755,11 +1769,52 @@ void FullscreenUI::DoClearGameSettings()
 		return;
 
 	Pcsx2Config::ClearConfiguration(s_game_settings_interface.get());
+	// The record of what auto-tune changed goes with the settings it describes.
+	s_game_settings_interface->RemoveSection(AutoTune::kStoreSection);
+	s_game_autotune_lines.clear();
 
 	SetSettingsChanged(s_game_settings_interface.get());
 
 	ShowToast(ICON_FA_TRASH,
 		fmt::format(FSUI_FSTR("Game settings have been cleared for '{}'."), Path::GetFileTitle(s_game_settings_interface->GetFileName())));
+}
+
+void FullscreenUI::RefreshGameAutoTuneLines()
+{
+	s_game_autotune_lines = AutoTune::DescribeForGame(s_game_settings_serial, s_game_settings_crc);
+}
+
+void FullscreenUI::DoResetGameAutoTune()
+{
+	if (!s_game_settings_interface)
+		return;
+
+	// ResetForGame edits the game's file (and applies the change on the CPU thread when this game is running). This
+	// page holds its own copy of that file and would write the old values back on its next change, so read it again.
+	const AutoTune::ResetResult result = AutoTune::ResetForGame(s_game_settings_serial, s_game_settings_crc);
+	{
+		auto lock = Host::GetSettingsLock();
+		s_game_settings_interface->Clear();
+		s_game_settings_interface->Load();
+	}
+	RefreshGameAutoTuneLines();
+
+	if (!result.had_record)
+	{
+		ShowToast(ICON_FA_WAND_MAGIC, FSUI_STR("Auto-tune had not changed anything for this game."));
+		return;
+	}
+
+	if (result.left_alone.empty())
+	{
+		ShowToast(ICON_FA_ROTATE_LEFT, fmt::format(FSUI_FSTR("Auto-tune reset: {} setting(s) put back."), result.restored.size()));
+	}
+	else
+	{
+		ShowToast(ICON_FA_ROTATE_LEFT,
+			fmt::format(FSUI_FSTR("Auto-tune reset: {} setting(s) put back, {} you changed yourself left as they are."),
+				result.restored.size(), result.left_alone.size()));
+	}
 }
 
 void FullscreenUI::DrawSettingsWindow()
@@ -1786,6 +1841,7 @@ void FullscreenUI::DrawSettingsWindow()
 			ICON_PF_MICROCHIP,
 			ICON_PF_GEARS_OPTIONS_SETTINGS,
 			ICON_PF_PICTURE,
+			ICON_FA_IMAGES,
 			ICON_FA_GAUGE,
 			ICON_PF_SOUND,
 			ICON_PF_MEMORY_CARD,
@@ -1794,7 +1850,9 @@ void FullscreenUI::DrawSettingsWindow()
 			ICON_FA_TROPHY,
 			ICON_PF_GAMEPAD_ALT,
 			ICON_PF_KEYBOARD_ALT,
+			ICON_FA_COINS,
 			ICON_FA_TRIANGLE_EXCLAMATION,
+			ICON_FA_MEMORY, // Drivers: last, because it is left out of the list where packs do not exist
 		};
 		static constexpr const char* per_game_icons[] = {
 			ICON_FA_INFO,
@@ -1812,6 +1870,7 @@ void FullscreenUI::DrawSettingsWindow()
 			SettingsPage::BIOS,
 			SettingsPage::Emulation,
 			SettingsPage::Graphics,
+			SettingsPage::TexturePacks,
 			SettingsPage::OSD,
 			SettingsPage::Audio,
 			SettingsPage::MemoryCard,
@@ -1820,7 +1879,9 @@ void FullscreenUI::DrawSettingsWindow()
 			SettingsPage::Achievements,
 			SettingsPage::Controller,
 			SettingsPage::Hotkey,
+			SettingsPage::Arcade,
 			SettingsPage::Advanced,
+			SettingsPage::Drivers, // must stay last, see count below
 		};
 		static constexpr SettingsPage per_game_pages[] = {
 			SettingsPage::Summary,
@@ -1851,9 +1912,12 @@ void FullscreenUI::DrawSettingsWindow()
 			FSUI_NSTR("Patches"),
 			FSUI_NSTR("Cheats"),
 			FSUI_NSTR("Game Fixes"),
+			FSUI_NSTR("GPU Drivers"),
+			FSUI_NSTR("Arcade Setup"),
+			FSUI_NSTR("Texture Packs"),
 		};
 
-		const u32 count = game_settings ? (show_advanced_settings ? std::size(per_game_pages) : (std::size(per_game_pages) - 1)) : std::size(global_pages);
+		const u32 count = game_settings ? (show_advanced_settings ? std::size(per_game_pages) : (std::size(per_game_pages) - 1)) : (std::size(global_pages) - (ShowDriversSettingsPage() ? 0 : 1));
 		const char* const* icons = game_settings ? per_game_icons : global_icons;
 		const SettingsPage* pages = game_settings ? per_game_pages : global_pages;
 		u32 index = 0;
@@ -2014,6 +2078,18 @@ void FullscreenUI::DrawSettingsWindow()
 				DrawGameFixesSettingsPage();
 				break;
 
+			case SettingsPage::Drivers:
+				DrawDriversSettingsPage(bsi);
+				break;
+
+			case SettingsPage::Arcade:
+				DrawArcadeSettingsPage();
+				break;
+
+			case SettingsPage::TexturePacks:
+				DrawTexturePacksSettingsPage();
+				break;
+
 			default:
 				break;
 		}
@@ -2140,10 +2216,39 @@ void FullscreenUI::DrawSummarySettingsPage()
 					CloseChoiceDialog();
 				});
 		}
+
+		DrawCoverRegionPinSetting(*s_game_settings_entry);
+		DrawArcadeGameSettings(*s_game_settings_entry);
 	}
 	else
 	{
 		MenuButton(FSUI_ICONSTR(ICON_FA_BAN, "Cannot show details for games which were not scanned in the game list."), "");
+	}
+
+	MenuHeading(FSUI_CSTR("Automatic Performance Tuning"));
+
+	if (s_game_autotune_lines.empty())
+	{
+		ActiveButton(FSUI_CSTR("Automatic performance tuning has not changed any settings for this game."), false, false,
+			LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
+	}
+	else
+	{
+		for (const std::string& line : s_game_autotune_lines)
+			ActiveButton(line.c_str(), false, false, LAYOUT_MENU_BUTTON_HEIGHT_NO_SUMMARY);
+
+		if (MenuButton(FSUI_ICONSTR(ICON_FA_ROTATE_LEFT, "Reset Auto-Tune"),
+				FSUI_CSTR("Puts back the settings auto-tune changed for this game, and forgets what it learned about it.")))
+		{
+			OpenConfirmMessageDialog(FSUI_ICONSTR(ICON_FA_ROTATE_LEFT, "Reset Auto-Tune"),
+				FSUI_STR("Put back the settings that automatic performance tuning changed for this game? Settings you changed yourself "
+						 "since are left as they are, and auto-tune may try the same settings again."),
+				[](bool yes) {
+					if (yes)
+						DoResetGameAutoTune();
+				},
+				false);
+		}
 	}
 
 	MenuHeading(FSUI_CSTR("Options"));
@@ -2202,6 +2307,19 @@ void FullscreenUI::DrawInterfaceSettingsPage()
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_CIRCLE_INFO, "Use Save State Selector"),
 		FSUI_CSTR("Show a save state selector UI when switching slots instead of showing a notification bubble."),
 		"EmuCore", "UseSavestateSelector", true);
+	static constexpr const char* s_clock_format_names[] = {
+		FSUI_NSTR("System Default"),
+		FSUI_NSTR("12-Hour"),
+		FSUI_NSTR("24-Hour"),
+	};
+	static constexpr const char* s_clock_format_values[] = {
+		"system",
+		"12h",
+		"24h",
+	};
+	DrawStringListSetting(bsi, FSUI_ICONSTR(ICON_FA_CLOCK, "Clock Format"),
+		FSUI_CSTR("Selects how the clock in the menus shows the time. System Default uses the time format of your system's language."),
+		"UI", "MenuClockFormat", "system", s_clock_format_names, s_clock_format_values, std::size(s_clock_format_names), true);
 
 	MenuHeading(FSUI_CSTR("Background"));
 
@@ -2293,6 +2411,7 @@ void FullscreenUI::DrawInterfaceSettingsPage()
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_BOX_ARCHIVE, "Create Save State Backups"),
 		FSUI_CSTR("Creates a backup copy of a save state if it already exists when the save is created. The backup copy has a .backup suffix"),
 		"EmuCore", "BackupSavestate", true);
+	DrawAutosaveSettings(bsi);
 	const SmallString glyph_mode = bsi->GetSmallStringValue("UI", "FullscreenUIGlyphStyle", "auto");
 	static constexpr const char* glyph_names[] = {
 		FSUI_NSTR("Automatic"),
@@ -2474,7 +2593,7 @@ void FullscreenUI::DrawBIOSSettingsPage()
 		{
 			u32 version, region;
 			std::string description, zone;
-			if (!IsBIOS(fd.FileName.c_str(), version, description, region, zone))
+			if (!IsConsoleBIOS(fd.FileName.c_str(), version, description, region, zone))
 				continue;
 
 			const std::string_view filename(Path::GetFileName(fd.FileName));
@@ -2604,6 +2723,17 @@ void FullscreenUI::DrawEmulationSettingsPage()
 		ee_cycle_skip_settings, std::size(ee_cycle_skip_settings), true);
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_USERS, "Enable Multithreaded VU1 (MTVU)"),
 		FSUI_CSTR("Generally a speedup on CPUs with 4 or more cores. Safe for most games, but a few are incompatible and may hang."), "EmuCore/Speedhacks", "vuThread", false);
+	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_USERS, "Enable IOP Thread"),
+		FSUI_CSTR("Runs the PS2's I/O processor (sound, disc, controllers and memory cards) on its own thread. On by default on CPUs with two or three fast cores, off on the others; the game database turns it on for a few games that need it. Used only on ARM64 CPUs with at least two fast cores and enough other cores for the rest of the emulator."),
+		"EmuCore/Speedhacks", "iopThread", false);
+	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_WAND_MAGIC, "Automatic Performance Tuning"),
+		FSUI_CSTR("When a game keeps missing frames, tries performance settings one at a time and keeps the ones that help, saved per game."),
+		"EmuCore", "AutoTune", false);
+#ifdef ARCH_ARM64
+	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MICROCHIP, "Enable VU1 Ahead-of-Time Compiler"),
+		FSUI_CSTR("Optimises VU1 programs in the background and keeps the compiled VU code on disk, so later launches start with it. Faster in games that spend much of their time in VU1. Turning it off clears the compiled cache."),
+		"EmuCore/CPU/Recompiler", "EnableVUAot", true);
+#endif
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LOCATION_PIN_LOCK, "Enable Thread Pinning"),
 		FSUI_CSTR("Pins emulation threads to CPU cores to potentially improve performance/frame time variance."),
 		"EmuCore",
@@ -3094,6 +3224,9 @@ void FullscreenUI::DrawGraphicsSettingsPage(SettingsInterface* bsi, bool show_ad
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_MAXIMIZE, "Show Overscan"),
 		FSUI_CSTR("Enables the option to show the overscan area on games which draw more than the safe area of the screen."), "EmuCore/GS",
 		"pcrtc_overscan", false);
+	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_CROP, "Trim Upscaled Edges"),
+		FSUI_CSTR("Crops one PS2 pixel from each edge of the picture when upscaling 2x or higher, hiding the garbage that often appears there."),
+		"EmuCore/GS", "TrimUpscaledEdges", true);
 	DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_GLASSES, "Anti-Blur"),
 		FSUI_CSTR("Enables internal Anti-Blur hacks. Less accurate than PS2 rendering but will make a lot of games look less blurry."),
 		"EmuCore/GS", "pcrtc_antiblur", true);
@@ -3327,6 +3460,8 @@ void FullscreenUI::DrawGraphicsSettingsPage(SettingsInterface* bsi, bool show_ad
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_DATABASE, "Precache Textures"),
 			FSUI_CSTR("Preloads all replacement textures to memory. Not necessary with asynchronous loading."), "EmuCore/GS",
 			"PrecacheTextureReplacements", false, replacement_active);
+		DrawTextureUpscaleSetting(bsi);
+		DrawTexturePacksBrowseSetting(bsi);
 
 		if (!IsEditingGameSettings(bsi))
 		{
@@ -3442,6 +3577,10 @@ void FullscreenUI::DrawGraphicsSettingsPage(SettingsInterface* bsi, bool show_ad
 			"GSDumpCompression", static_cast<int>(GSDumpCompressionMethod::LZMA), s_gsdump_compression, std::size(s_gsdump_compression), true);
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_BAN, "Disable Framebuffer Fetch"),
 			FSUI_CSTR("Prevents the usage of framebuffer fetch when supported by host GPU."), "EmuCore/GS", "DisableFramebufferFetch", false);
+		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_ROTATE, "Disable Swap Chain Pre-Rotation"),
+			FSUI_CSTR("Leaves turning the picture for a sideways-mounted screen to the system compositor, as before 2.9. "
+					  "Troubleshooting only; costs GPU time on those screens."),
+			"EmuCore/GS", "DisableSwapChainPreRotation", false, (renderer == GSRendererType::Auto || renderer == GSRendererType::VK));
 		DrawToggleSetting(bsi, FSUI_ICONSTR(ICON_FA_LAYER_GROUP, "Coalesce Render Passes"),
 			FSUI_CSTR("Groups consecutive draws to the same target into one render pass. Helps on tiling GPUs, where every "
 					  "pass boundary costs a full tile load and store. Rendering is unchanged."),
@@ -3715,6 +3854,8 @@ void FullscreenUI::DrawMemoryCardSettingsPage()
 		}
 	}
 
+	DrawMemcardBackupSettings(bsi);
+
 	for (u32 port = 0; port < NUM_MEMORY_CARD_PORTS; port++)
 	{
 		SmallString str;
@@ -3920,6 +4061,10 @@ void FullscreenUI::DrawNetworkHDDSettingsPage()
 			api_display_names.emplace_back("Sockets");
 		}
 
+		adapter_lists.emplace_back();
+		api_types.emplace_back(Pcsx2Config::DEV9Options::NetApi::LocalLink);
+		api_display_names.emplace_back("Local Link");
+
 		adapters_loaded = true;
 	}
 
@@ -3986,6 +4131,7 @@ void FullscreenUI::DrawNetworkHDDSettingsPage()
 				}
 
 				bsi->SetStringValue("DEV9/Eth", "EthDevice", new_device.c_str());
+				LocalLinkApiSelected(bsi, selected_api);
 				SetSettingsChanged(bsi);
 
 				CloseChoiceDialog();
@@ -4019,7 +4165,9 @@ void FullscreenUI::DrawNetworkHDDSettingsPage()
 		device_display = "Not Selected";
 	}
 
-	if (MenuButtonWithValue(FSUI_ICONSTR(ICON_FA_ETHERNET, "Ethernet Device"),
+	const bool local_link = DrawLocalLinkSettings(bsi, current_api, network_enabled);
+
+	if (!local_link && MenuButtonWithValue(FSUI_ICONSTR(ICON_FA_ETHERNET, "Ethernet Device"),
 			FSUI_CSTR("Network adapter to use for PS2 network emulation."),
 			device_display.c_str(),
 			network_enabled && show_device_setting))
@@ -4068,6 +4216,9 @@ void FullscreenUI::DrawNetworkHDDSettingsPage()
 			});
 	}
 
+	// Local Link assigns the console's address itself, so the DHCP, IP and DNS rows below do not apply.
+	if (!local_link)
+	{
 	AdapterOptions adapter_options = AdapterOptions::None;
 	const std::string final_api = bsi->GetStringValue("DEV9/Eth", "EthApi", "Unset");
 	if (final_api == "PCAP Bridged" || final_api == "PCAP Switched")
@@ -4135,6 +4286,7 @@ void FullscreenUI::DrawNetworkHDDSettingsPage()
 	DrawIPAddressSetting(bsi, FSUI_ICONSTR(ICON_FA_SERVER, "DNS2 Address"),
 		FSUI_CSTR("Secondary DNS server address for the PS2 virtual network adapter."), "DEV9/Eth", "DNS2", "0.0.0.0",
 		dns2_editable, LAYOUT_MENU_BUTTON_HEIGHT, g_large_font, g_medium_font, IPAddressType::DNS2);
+	}
 
 	MenuHeading(FSUI_CSTR("Internal HDD"));
 
@@ -4336,8 +4488,8 @@ void FullscreenUI::DrawNetworkHDDSettingsPage()
 
 void FullscreenUI::OpenMemoryCardCreateDialog()
 {
-	// Pre-fill the first unused "Mcd00N" so a card can be created with a controller alone:
-	// Big Picture's input popup has no on-screen keyboard, so a blank field is a dead end.
+	// Pre-fill the first unused "Mcd00N" so a card can be created with a single press of OK;
+	// the on-screen keyboard in the popup is there to give it another name.
 	std::string default_name;
 	for (int i = 1; i <= 999; i++)
 	{
@@ -4479,6 +4631,11 @@ void FullscreenUI::DoCreateMemoryCard(std::string name, MemoryCardType type, Mem
 
 void FullscreenUI::DrawAchievementsLoginWindow()
 {
+	// The keyboard dialog for a field takes this popup's place until it closes. Beginning the popup in the
+	// meantime would clear s_achievements_login_open, since ImGui reads a popup that is not open as closed.
+	if (ImGuiFullscreen::IsInputDialogOpen())
+		return;
+
 	if (s_achievements_login_open && !ImGui::IsPopupOpen("RetroAchievements"))
 		ImGui::OpenPopup("RetroAchievements");
 
@@ -4543,12 +4700,14 @@ void FullscreenUI::DrawAchievementsLoginWindow()
 			ImGui::BeginDisabled();
 
 		ImGui::SetNextItemWidth(content_width);
-		ImGui::InputTextWithHint("##username", FSUI_CSTR("Username"), s_achievements_login_username, sizeof(s_achievements_login_username));
+		ImGuiFullscreen::InputTextWithKeyboard("##username", FSUI_CSTR("Username"), s_achievements_login_username, sizeof(s_achievements_login_username), false,
+			FSUI_CSTR("Enter your RetroAchievements user name."));
 
 		ImGui::Spacing();
 
 		ImGui::SetNextItemWidth(content_width);
-		ImGui::InputTextWithHint("##password", FSUI_CSTR("Password"), s_achievements_login_password, sizeof(s_achievements_login_password), ImGuiInputTextFlags_Password);
+		ImGuiFullscreen::InputTextWithKeyboard("##password", FSUI_CSTR("Password"), s_achievements_login_password, sizeof(s_achievements_login_password), true,
+			FSUI_CSTR("Enter your RetroAchievements password."));
 
 		ImGui::PopStyleColor(5);
 		ImGui::PopStyleVar(3);
@@ -5831,6 +5990,8 @@ void FullscreenUI::DrawPatchesOrCheatsSettingsPage(bool cheats)
 			s_game_settings_entry->crc);
 	}
 
+	DrawOnlinePatchesRow(cheats);
+
 	if (cheats)
 	{
 		if (patch_list.empty())
@@ -5966,6 +6127,7 @@ void FullscreenUI::DrawGameFixesSettingsPage()
 // TRANSLATION-STRING-AREA-BEGIN
 TRANSLATE_NOOP("FullscreenUI", "Use Global Setting");
 TRANSLATE_NOOP("FullscreenUI", "Automatic binding failed, no devices are available.");
+TRANSLATE_NOOP("FullscreenUI", "Auto-tune had not changed anything for this game.");
 TRANSLATE_NOOP("FullscreenUI", "Game title copied to clipboard.");
 TRANSLATE_NOOP("FullscreenUI", "Game serial copied to clipboard.");
 TRANSLATE_NOOP("FullscreenUI", "Game CRC copied to clipboard.");
@@ -5973,9 +6135,10 @@ TRANSLATE_NOOP("FullscreenUI", "Game type copied to clipboard.");
 TRANSLATE_NOOP("FullscreenUI", "Game region copied to clipboard.");
 TRANSLATE_NOOP("FullscreenUI", "Game compatibility copied to clipboard.");
 TRANSLATE_NOOP("FullscreenUI", "Game path copied to clipboard.");
+TRANSLATE_NOOP("FullscreenUI", "Put back the settings that automatic performance tuning changed for this game? Settings you changed yourself since are left as they are, and auto-tune may try the same settings again.");
 TRANSLATE_NOOP("FullscreenUI", "None");
 TRANSLATE_NOOP("FullscreenUI", "Automatic");
-TRANSLATE_NOOP("FullscreenUI", "Default");
+TRANSLATE_NOOP("FullscreenUI", "The shader cache is already empty.");
 TRANSLATE_NOOP("FullscreenUI", "Both slots must have a card selected to swap.");
 TRANSLATE_NOOP("FullscreenUI", "Swapped Slot 1 and Slot 2 memory cards.");
 TRANSLATE_NOOP("FullscreenUI", "Browse...");
@@ -6026,6 +6189,9 @@ TRANSLATE_NOOP("FullscreenUI", "Details");
 TRANSLATE_NOOP("FullscreenUI", "The selected input profile will be used for this game.");
 TRANSLATE_NOOP("FullscreenUI", "Shared");
 TRANSLATE_NOOP("FullscreenUI", "Input Profile");
+TRANSLATE_NOOP("FullscreenUI", "Automatic Performance Tuning");
+TRANSLATE_NOOP("FullscreenUI", "Automatic performance tuning has not changed any settings for this game.");
+TRANSLATE_NOOP("FullscreenUI", "Puts back the settings auto-tune changed for this game, and forgets what it learned about it.");
 TRANSLATE_NOOP("FullscreenUI", "Options");
 TRANSLATE_NOOP("FullscreenUI", "Copies the current global settings to this game.");
 TRANSLATE_NOOP("FullscreenUI", "Clears all settings set for this game.");
@@ -6034,6 +6200,7 @@ TRANSLATE_NOOP("FullscreenUI", "Selects the color style to be used for Big Pictu
 TRANSLATE_NOOP("FullscreenUI", "When Big Picture mode is started, the game list will be displayed instead of the main menu.");
 TRANSLATE_NOOP("FullscreenUI", "For games with both a title in the game's native language and one in English, prefer the English title. Affects how game titles are displayed on the game list, window title and Discord Presence");
 TRANSLATE_NOOP("FullscreenUI", "Show a save state selector UI when switching slots instead of showing a notification bubble.");
+TRANSLATE_NOOP("FullscreenUI", "Selects how the clock in the menus shows the time. System Default uses the time format of your system's language.");
 TRANSLATE_NOOP("FullscreenUI", "Background");
 TRANSLATE_NOOP("FullscreenUI", "Select a custom background image to use in Big Picture Mode menus.\n\nSupported formats: PNG, JPG, JPEG, BMP.");
 TRANSLATE_NOOP("FullscreenUI", "Removes the custom background image.");
@@ -6073,6 +6240,9 @@ TRANSLATE_NOOP("FullscreenUI", "System Settings");
 TRANSLATE_NOOP("FullscreenUI", "Underclocks or overclocks the emulated Emotion Engine CPU.");
 TRANSLATE_NOOP("FullscreenUI", "Makes the emulated Emotion Engine skip cycles. Helps a small subset of games like SOTC. Most of the time it's harmful to performance.");
 TRANSLATE_NOOP("FullscreenUI", "Generally a speedup on CPUs with 4 or more cores. Safe for most games, but a few are incompatible and may hang.");
+TRANSLATE_NOOP("FullscreenUI", "Runs the PS2's I/O processor (sound, disc, controllers and memory cards) on its own thread. On by default on CPUs with two or three fast cores, off on the others; the game database turns it on for a few games that need it. Used only on ARM64 CPUs with at least two fast cores and enough other cores for the rest of the emulator.");
+TRANSLATE_NOOP("FullscreenUI", "When a game keeps missing frames, tries performance settings one at a time and keeps the ones that help, saved per game.");
+TRANSLATE_NOOP("FullscreenUI", "Optimises VU1 programs in the background and keeps the compiled VU code on disk, so later launches start with it. Faster in games that spend much of their time in VU1. Turning it off clears the compiled cache.");
 TRANSLATE_NOOP("FullscreenUI", "Pins emulation threads to CPU cores to potentially improve performance/frame time variance.");
 TRANSLATE_NOOP("FullscreenUI", "Enables loading cheats from pnach files.");
 TRANSLATE_NOOP("FullscreenUI", "Allows games and homebrew to access files / folders directly on the host computer.");
@@ -6100,8 +6270,11 @@ TRANSLATE_NOOP("FullscreenUI", "Selects the aspect ratio to display the game con
 TRANSLATE_NOOP("FullscreenUI", "Selects the aspect ratio for display when a FMV is detected as playing.");
 TRANSLATE_NOOP("FullscreenUI", "Determines the deinterlacing method to be used on the interlaced screen of the emulated console.\nAutomatic should be able to correctly deinterlace most games, but if you see visibly shaky graphics, try one of the other options.");
 TRANSLATE_NOOP("FullscreenUI", "Disables interlacing offset which may reduce blurring in some situations.");
-TRANSLATE_NOOP("FullscreenUI", "Increases or decreases the virtual picture size vertically.");
+TRANSLATE_NOOP("FullscreenUI", "Determines the resolution at which screenshots will be saved.");
+TRANSLATE_NOOP("FullscreenUI", "Selects the format which will be used to save screenshots.");
+TRANSLATE_NOOP("FullscreenUI", "Selects the quality at which screenshots will be compressed.");
 TRANSLATE_NOOP("FullscreenUI", "%d%%");
+TRANSLATE_NOOP("FullscreenUI", "Increases or decreases the virtual picture size vertically.");
 TRANSLATE_NOOP("FullscreenUI", "Crops the image, while respecting aspect ratio.");
 TRANSLATE_NOOP("FullscreenUI", "%dpx");
 TRANSLATE_NOOP("FullscreenUI", "Automatically loads and applies widescreen patches on game start. Can cause issues.");
@@ -6110,6 +6283,7 @@ TRANSLATE_NOOP("FullscreenUI", "Smooths out the image when upscaling the console
 TRANSLATE_NOOP("FullscreenUI", "Adds padding to the display area to ensure that the ratio between pixels on the host to pixels in the console is an integer number. May result in a sharper image in some 2D games.");
 TRANSLATE_NOOP("FullscreenUI", "Enables PCRTC Offsets which position the screen as the game requests.");
 TRANSLATE_NOOP("FullscreenUI", "Enables the option to show the overscan area on games which draw more than the safe area of the screen.");
+TRANSLATE_NOOP("FullscreenUI", "Crops one PS2 pixel from each edge of the picture when upscaling 2x or higher, hiding the garbage that often appears there.");
 TRANSLATE_NOOP("FullscreenUI", "Enables internal Anti-Blur hacks. Less accurate than PS2 rendering but will make a lot of games look less blurry.");
 TRANSLATE_NOOP("FullscreenUI", "Rendering");
 TRANSLATE_NOOP("FullscreenUI", "Multiplies the render resolution by the specified factor (upscaling).");
@@ -6176,34 +6350,21 @@ TRANSLATE_NOOP("FullscreenUI", "Adjusts contrast. 50 is normal.");
 TRANSLATE_NOOP("FullscreenUI", "Adjusts gamma. 50 is normal.");
 TRANSLATE_NOOP("FullscreenUI", "Adjusts saturation. 50 is normal.");
 TRANSLATE_NOOP("FullscreenUI", "Applies a shader which replicates the visual effects of different styles of television sets.");
-TRANSLATE_NOOP("FullscreenUI", "Media Capture");
-TRANSLATE_NOOP("FullscreenUI", "Determines the resolution at which screenshots will be saved.");
-TRANSLATE_NOOP("FullscreenUI", "Selects the format which will be used to save screenshots.");
-TRANSLATE_NOOP("FullscreenUI", "Selects the quality at which screenshots will be compressed.");
-TRANSLATE_NOOP("FullscreenUI", "Selects the media container file format for recordings.");
-TRANSLATE_NOOP("FullscreenUI", "Includes video in recordings.");
-TRANSLATE_NOOP("FullscreenUI", "Selects the video codec used for recordings. If unsure, leave this set to Default.");
-TRANSLATE_NOOP("FullscreenUI", "Selects the pixel format used for recordings. Unsupported formats fall back to a format supported by the codec.");
-TRANSLATE_NOOP("FullscreenUI", "Sets the video bitrate. Higher bitrates generally improve quality but increase file size.");
-TRANSLATE_NOOP("FullscreenUI", "%d kbps");
-TRANSLATE_NOOP("FullscreenUI", "When checked, the video capture resolution will follow the internal resolution of the running game.");
-TRANSLATE_NOOP("FullscreenUI", "Sets the recording width when Automatic Resolution is disabled.");
-TRANSLATE_NOOP("FullscreenUI", "Sets the recording height when Automatic Resolution is disabled.");
-TRANSLATE_NOOP("FullscreenUI", "Includes audio in recordings.");
-TRANSLATE_NOOP("FullscreenUI", "Selects the audio codec used for recordings. If unsure, leave this set to Default.");
-TRANSLATE_NOOP("FullscreenUI", "Sets the audio bitrate.");
 TRANSLATE_NOOP("FullscreenUI", "Advanced");
 TRANSLATE_NOOP("FullscreenUI", "Skips displaying frames that don't change in 25/30fps games. Can improve speed, but increase input lag/make frame pacing worse.");
 TRANSLATE_NOOP("FullscreenUI", "Forces the use of FIFO over Mailbox presentation, i.e. double buffering instead of triple buffering. Usually results in worse frame pacing.");
 TRANSLATE_NOOP("FullscreenUI", "Uses a blit presentation model instead of flipping when using the Direct3D 11 graphics API. This usually results in slower performance, but may be required for some streaming applications, or to uncap framerates on some systems.");
 TRANSLATE_NOOP("FullscreenUI", "Displays additional, very high upscaling multipliers dependent on GPU and driver capability.");
 TRANSLATE_NOOP("FullscreenUI", "Changes synchronization behavior for GS downloads.");
+TRANSLATE_NOOP("FullscreenUI", "Runs GS rendering on a second thread. Helps heavy rendering such as high upscaling; if a game shows graphics glitches, turn it back off.");
 TRANSLATE_NOOP("FullscreenUI", "Overrides the driver's heuristics for enabling exclusive fullscreen, or direct flip/scanout.");
 TRANSLATE_NOOP("FullscreenUI", "Forces texture barrier functionality to the specified value.");
 TRANSLATE_NOOP("FullscreenUI", "Change the compression algorithm used when creating a GS dump.");
 TRANSLATE_NOOP("FullscreenUI", "Prevents the usage of framebuffer fetch when supported by host GPU.");
+TRANSLATE_NOOP("FullscreenUI", "Leaves turning the picture for a sideways-mounted screen to the system compositor, as before 2.9. Troubleshooting only; costs GPU time on those screens.");
 TRANSLATE_NOOP("FullscreenUI", "Groups consecutive draws to the same target into one render pass. Helps on tiling GPUs, where every pass boundary costs a full tile load and store. Rendering is unchanged.");
 TRANSLATE_NOOP("FullscreenUI", "Prevents the loading and saving of shaders/pipelines to disk.");
+TRANSLATE_NOOP("FullscreenUI", "Deletes every compiled shader and pipeline saved to disk. They are rebuilt as games need them.");
 TRANSLATE_NOOP("FullscreenUI", "Falls back to the CPU for expanding sprites/lines.");
 TRANSLATE_NOOP("FullscreenUI", "Forces extra barriers when using ROV with Vulkan to fix graphical issues present in some games and hardware configurations.");
 TRANSLATE_NOOP("FullscreenUI", "Does useless work on the CPU during readbacks to prevent it from going into powersave modes. May improve performance during readbacks but with a significant increase in power usage.");
@@ -6235,7 +6396,6 @@ TRANSLATE_NOOP("FullscreenUI", "Displays a graph showing the average frametimes.
 TRANSLATE_NOOP("FullscreenUI", "Displays various settings and the current values of those settings in the bottom-right corner of the display.");
 TRANSLATE_NOOP("FullscreenUI", "Shows the amount of currently active patches/cheats in the bottom-right corner of the display.");
 TRANSLATE_NOOP("FullscreenUI", "Shows the current controller state of the system in the bottom-left corner of the display.");
-TRANSLATE_NOOP("FullscreenUI", "Shows the status of the currently active video capture in the top-right corner of the display.");
 TRANSLATE_NOOP("FullscreenUI", "Shows the status of the currently active input recording in the top-right corner of the display.");
 TRANSLATE_NOOP("FullscreenUI", "Shows the status of the number of dumped and loaded texture replacements in the top-right corner of the display.");
 TRANSLATE_NOOP("FullscreenUI", "Displays warnings when settings are enabled which may break games.");
@@ -6280,7 +6440,9 @@ TRANSLATE_NOOP("FullscreenUI", "HDD Image Selection");
 TRANSLATE_NOOP("FullscreenUI", "RetroAchievements");
 TRANSLATE_NOOP("FullscreenUI", "Please enter your user name and password for retroachievements.org below.\n\nYour password will not be saved in ARMSX2, an access token will be generated and used instead.");
 TRANSLATE_NOOP("FullscreenUI", "Username");
+TRANSLATE_NOOP("FullscreenUI", "Enter your RetroAchievements user name.");
 TRANSLATE_NOOP("FullscreenUI", "Password");
+TRANSLATE_NOOP("FullscreenUI", "Enter your RetroAchievements password.");
 TRANSLATE_NOOP("FullscreenUI", "Logging in...");
 TRANSLATE_NOOP("FullscreenUI", "Dismiss");
 TRANSLATE_NOOP("FullscreenUI", "Login");
@@ -6303,8 +6465,10 @@ TRANSLATE_NOOP("FullscreenUI", "Determines the display duration for achievement 
 TRANSLATE_NOOP("FullscreenUI", "Determines the display duration for leaderboard popups.");
 TRANSLATE_NOOP("FullscreenUI", "When enabled, each session will behave as if no achievements have been unlocked.");
 TRANSLATE_NOOP("FullscreenUI", "When enabled, ARMSX2 will assume all achievements are locked and not send any unlock notifications to the server.");
-TRANSLATE_NOOP("FullscreenUI", "When enabled, ARMSX2 will list achievements from unofficial sets. These achievements are not tracked by RetroAchievements.");
+TRANSLATE_NOOP("FullscreenUI", "When enabled, ARMSX2 will list achievements from unofficial sets. These achievements are not tracked by RetroAchievements, so they unlock every time.");
 TRANSLATE_NOOP("FullscreenUI", "Notifications");
+TRANSLATE_NOOP("FullscreenUI", "Displays popup messages on events such as achievement unlocks and game completion.");
+TRANSLATE_NOOP("FullscreenUI", "Determines the display duration for leaderboard notification popups.");
 TRANSLATE_NOOP("FullscreenUI", "Overlay Settings");
 TRANSLATE_NOOP("FullscreenUI", "Sound Effects");
 TRANSLATE_NOOP("FullscreenUI", "Configuration");
@@ -6330,7 +6494,6 @@ TRANSLATE_NOOP("FullscreenUI", "Clears all bindings for this USB controller.");
 TRANSLATE_NOOP("FullscreenUI", "Data Save Locations");
 TRANSLATE_NOOP("FullscreenUI", "Organization");
 TRANSLATE_NOOP("FullscreenUI", "Saves snapshots to per-game subfolders instead of a shared folder.");
-TRANSLATE_NOOP("FullscreenUI", "Saves video recordings to per-game subfolders instead of a shared folder.");
 TRANSLATE_NOOP("FullscreenUI", "Changing these options may cause games to become non-functional. Modify at your own risk, the ARMSX2 team will not provide support for configurations with these settings changed.");
 TRANSLATE_NOOP("FullscreenUI", "Logging");
 TRANSLATE_NOOP("FullscreenUI", "Writes log messages to the system console (console window/standard output).");
@@ -6404,8 +6567,11 @@ TRANSLATE_NOOP("FullscreenUI", "Automatic mapping completed for {}.");
 TRANSLATE_NOOP("FullscreenUI", "Automatic mapping failed for {}.");
 TRANSLATE_NOOP("FullscreenUI", "Game settings initialized with global settings for '{}'.");
 TRANSLATE_NOOP("FullscreenUI", "Game settings have been cleared for '{}'.");
+TRANSLATE_NOOP("FullscreenUI", "Auto-tune reset: {} setting(s) put back.");
+TRANSLATE_NOOP("FullscreenUI", "Auto-tune reset: {} setting(s) put back, {} you changed yourself left as they are.");
 TRANSLATE_NOOP("FullscreenUI", "Uses {} as confirm when using a controller.");
 TRANSLATE_NOOP("FullscreenUI", "Swaps both {}/{} (When Swap OK/Cancel is set to automatic) and {}/{} buttons");
+TRANSLATE_NOOP("FullscreenUI", "Deleted {} shader cache files.");
 TRANSLATE_NOOP("FullscreenUI", "Slot {}");
 TRANSLATE_NOOP("FullscreenUI", "{} (Current)");
 TRANSLATE_NOOP("FullscreenUI", "{} (Folder)");
@@ -6449,6 +6615,9 @@ TRANSLATE_NOOP("FullscreenUI", "Hotkey Settings");
 TRANSLATE_NOOP("FullscreenUI", "Advanced Settings");
 TRANSLATE_NOOP("FullscreenUI", "Patches");
 TRANSLATE_NOOP("FullscreenUI", "Cheats");
+TRANSLATE_NOOP("FullscreenUI", "GPU Drivers");
+TRANSLATE_NOOP("FullscreenUI", "Arcade Setup");
+TRANSLATE_NOOP("FullscreenUI", "Texture Packs");
 TRANSLATE_NOOP("FullscreenUI", "Dark");
 TRANSLATE_NOOP("FullscreenUI", "Light");
 TRANSLATE_NOOP("FullscreenUI", "Grey Matter");
@@ -6460,6 +6629,9 @@ TRANSLATE_NOOP("FullscreenUI", "Scarlet Devil");
 TRANSLATE_NOOP("FullscreenUI", "Violet Angel");
 TRANSLATE_NOOP("FullscreenUI", "Cobalt Sky");
 TRANSLATE_NOOP("FullscreenUI", "AMOLED");
+TRANSLATE_NOOP("FullscreenUI", "System Default");
+TRANSLATE_NOOP("FullscreenUI", "12-Hour");
+TRANSLATE_NOOP("FullscreenUI", "24-Hour");
 TRANSLATE_NOOP("FullscreenUI", "Fit");
 TRANSLATE_NOOP("FullscreenUI", "Fill");
 TRANSLATE_NOOP("FullscreenUI", "Stretch");
@@ -6629,8 +6801,6 @@ TRANSLATE_NOOP("FullscreenUI", "Half");
 TRANSLATE_NOOP("FullscreenUI", "Force Bilinear");
 TRANSLATE_NOOP("FullscreenUI", "Force Nearest");
 TRANSLATE_NOOP("FullscreenUI", "Disabled (Default)");
-TRANSLATE_NOOP("FullscreenUI", "GS Multi-threading");
-TRANSLATE_NOOP("FullscreenUI", "Runs GS rendering on a second thread. Helps heavy rendering such as high upscaling; if a game shows graphics glitches, turn it back off.");
 TRANSLATE_NOOP("FullscreenUI", "Enabled (Sprites Only)");
 TRANSLATE_NOOP("FullscreenUI", "Enabled (All Primitives)");
 TRANSLATE_NOOP("FullscreenUI", "Enabled (Exact Match)");
@@ -6673,6 +6843,7 @@ TRANSLATE_NOOP("FullscreenUI", "Low (Fast)");
 TRANSLATE_NOOP("FullscreenUI", "Medium (Recommended)");
 TRANSLATE_NOOP("FullscreenUI", "Very High (Slow, Not Recommended)");
 TRANSLATE_NOOP("FullscreenUI", "Clear Binding");
+TRANSLATE_NOOP("FullscreenUI", "Default");
 TRANSLATE_NOOP("FullscreenUI", "Change Page");
 TRANSLATE_NOOP("FullscreenUI", "Navigate");
 TRANSLATE_NOOP("FullscreenUI", "Select");
@@ -6689,12 +6860,14 @@ TRANSLATE_NOOP("FullscreenUI", "Path");
 TRANSLATE_NOOP("FullscreenUI", "Disc Path");
 TRANSLATE_NOOP("FullscreenUI", "Select Disc Path");
 TRANSLATE_NOOP("FullscreenUI", "Cannot show details for games which were not scanned in the game list.");
+TRANSLATE_NOOP("FullscreenUI", "Reset Auto-Tune");
 TRANSLATE_NOOP("FullscreenUI", "Copy Settings");
 TRANSLATE_NOOP("FullscreenUI", "Clear Settings");
 TRANSLATE_NOOP("FullscreenUI", "Theme");
 TRANSLATE_NOOP("FullscreenUI", "Default To Game List");
 TRANSLATE_NOOP("FullscreenUI", "Prefer English Game Titles");
 TRANSLATE_NOOP("FullscreenUI", "Use Save State Selector");
+TRANSLATE_NOOP("FullscreenUI", "Clock Format");
 TRANSLATE_NOOP("FullscreenUI", "Background Image");
 TRANSLATE_NOOP("FullscreenUI", "Select Background Image");
 TRANSLATE_NOOP("FullscreenUI", "Clear Background Image");
@@ -6727,6 +6900,8 @@ TRANSLATE_NOOP("FullscreenUI", "Slow-Motion Speed");
 TRANSLATE_NOOP("FullscreenUI", "EE Cycle Rate");
 TRANSLATE_NOOP("FullscreenUI", "EE Cycle Skipping");
 TRANSLATE_NOOP("FullscreenUI", "Enable Multithreaded VU1 (MTVU)");
+TRANSLATE_NOOP("FullscreenUI", "Enable IOP Thread");
+TRANSLATE_NOOP("FullscreenUI", "Enable VU1 Ahead-of-Time Compiler");
 TRANSLATE_NOOP("FullscreenUI", "Enable Thread Pinning");
 TRANSLATE_NOOP("FullscreenUI", "Enable Cheats");
 TRANSLATE_NOOP("FullscreenUI", "Enable Host Filesystem");
@@ -6749,6 +6924,9 @@ TRANSLATE_NOOP("FullscreenUI", "Aspect Ratio");
 TRANSLATE_NOOP("FullscreenUI", "FMV Aspect Ratio Override");
 TRANSLATE_NOOP("FullscreenUI", "Deinterlacing");
 TRANSLATE_NOOP("FullscreenUI", "Disable Interlace Offset");
+TRANSLATE_NOOP("FullscreenUI", "Screenshot Resolution");
+TRANSLATE_NOOP("FullscreenUI", "Screenshot Format");
+TRANSLATE_NOOP("FullscreenUI", "Screenshot Quality");
 TRANSLATE_NOOP("FullscreenUI", "Vertical Stretch");
 TRANSLATE_NOOP("FullscreenUI", "Crop");
 TRANSLATE_NOOP("FullscreenUI", "Apply Widescreen Patches");
@@ -6757,6 +6935,7 @@ TRANSLATE_NOOP("FullscreenUI", "Bilinear Filtering");
 TRANSLATE_NOOP("FullscreenUI", "Integer Scaling");
 TRANSLATE_NOOP("FullscreenUI", "Screen Offsets");
 TRANSLATE_NOOP("FullscreenUI", "Show Overscan");
+TRANSLATE_NOOP("FullscreenUI", "Trim Upscaled Edges");
 TRANSLATE_NOOP("FullscreenUI", "Anti-Blur");
 TRANSLATE_NOOP("FullscreenUI", "Internal Resolution");
 TRANSLATE_NOOP("FullscreenUI", "Texture Filtering");
@@ -6815,31 +6994,20 @@ TRANSLATE_NOOP("FullscreenUI", "Contrast");
 TRANSLATE_NOOP("FullscreenUI", "Gamma");
 TRANSLATE_NOOP("FullscreenUI", "Saturation");
 TRANSLATE_NOOP("FullscreenUI", "TV Shader");
-TRANSLATE_NOOP("FullscreenUI", "Screenshot Resolution");
-TRANSLATE_NOOP("FullscreenUI", "Screenshot Format");
-TRANSLATE_NOOP("FullscreenUI", "Screenshot Quality");
-TRANSLATE_NOOP("FullscreenUI", "Container Format");
-TRANSLATE_NOOP("FullscreenUI", "Capture Video");
-TRANSLATE_NOOP("FullscreenUI", "Video Codec");
-TRANSLATE_NOOP("FullscreenUI", "Video Format");
-TRANSLATE_NOOP("FullscreenUI", "Video Bitrate");
-TRANSLATE_NOOP("FullscreenUI", "Automatic Resolution");
-TRANSLATE_NOOP("FullscreenUI", "Video Capture Width");
-TRANSLATE_NOOP("FullscreenUI", "Video Capture Height");
-TRANSLATE_NOOP("FullscreenUI", "Capture Audio");
-TRANSLATE_NOOP("FullscreenUI", "Audio Codec");
-TRANSLATE_NOOP("FullscreenUI", "Audio Bitrate");
 TRANSLATE_NOOP("FullscreenUI", "Skip Presenting Duplicate Frames");
 TRANSLATE_NOOP("FullscreenUI", "Disable Mailbox Presentation");
 TRANSLATE_NOOP("FullscreenUI", "Use Blit Swap Chain");
 TRANSLATE_NOOP("FullscreenUI", "Extended Upscaling Multipliers");
 TRANSLATE_NOOP("FullscreenUI", "Hardware Download Mode");
+TRANSLATE_NOOP("FullscreenUI", "GS Multi-threading");
 TRANSLATE_NOOP("FullscreenUI", "Allow Exclusive Fullscreen");
 TRANSLATE_NOOP("FullscreenUI", "Override Texture Barriers");
 TRANSLATE_NOOP("FullscreenUI", "GS Dump Compression");
 TRANSLATE_NOOP("FullscreenUI", "Disable Framebuffer Fetch");
+TRANSLATE_NOOP("FullscreenUI", "Disable Swap Chain Pre-Rotation");
 TRANSLATE_NOOP("FullscreenUI", "Coalesce Render Passes");
 TRANSLATE_NOOP("FullscreenUI", "Disable Shader Cache");
+TRANSLATE_NOOP("FullscreenUI", "Clear Shader Cache");
 TRANSLATE_NOOP("FullscreenUI", "Disable Vertex Shader Expand");
 TRANSLATE_NOOP("FullscreenUI", "ROV Barriers Vulkan");
 TRANSLATE_NOOP("FullscreenUI", "Spin CPU During Readbacks");
@@ -6975,9 +7143,7 @@ TRANSLATE_NOOP("FullscreenUI", "Input Profile Directory");
 TRANSLATE_NOOP("FullscreenUI", "Cheats Directory");
 TRANSLATE_NOOP("FullscreenUI", "Patches Directory");
 TRANSLATE_NOOP("FullscreenUI", "Texture Replacements Directory");
-TRANSLATE_NOOP("FullscreenUI", "Video Recording Directory");
 TRANSLATE_NOOP("FullscreenUI", "Save Snapshots in Game-Specific Folders");
-TRANSLATE_NOOP("FullscreenUI", "Save Video Recordings in Game-Specific Folders");
 TRANSLATE_NOOP("FullscreenUI", "Show Advanced Settings");
 TRANSLATE_NOOP("FullscreenUI", "System Console");
 TRANSLATE_NOOP("FullscreenUI", "File Logging");

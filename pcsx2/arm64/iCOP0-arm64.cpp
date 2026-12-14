@@ -73,9 +73,15 @@ void recBC0F()
 		SaveBranchState();
 		recompileNextInstruction(true, false);
 	}
+	// Both arms charge the full accrual: SetBranchImm's scaleblockcycles_clear
+	// consumes s_nBlockCycles, and the swapped path has no LoadBranchState to
+	// restore it.
+	const u32 fork_cycles = s_nBlockCycles;
 	SetBranchImm(branchTo);
 
 	recBindBC0Label();
+	s_nBlockCycles = fork_cycles;
+	recEeIssueForkRestored();
 
 	if (!swap)
 	{
@@ -97,9 +103,15 @@ void recBC0T()
 		SaveBranchState();
 		recompileNextInstruction(true, false);
 	}
+	// Both arms charge the full accrual: SetBranchImm's scaleblockcycles_clear
+	// consumes s_nBlockCycles, and the swapped path has no LoadBranchState to
+	// restore it.
+	const u32 fork_cycles = s_nBlockCycles;
 	SetBranchImm(branchTo);
 
 	recBindBC0Label();
+	s_nBlockCycles = fork_cycles;
+	recEeIssueForkRestored();
 
 	if (!swap)
 	{
@@ -143,8 +155,20 @@ REC_FUNC(TLBP);
 REC_FUNC(TLBWI);
 REC_FUNC(TLBWR);
 
-REC_SYS(ERET);
-REC_SYS(EI);
+// ERET and EI read and write only COP0 state, pc and the event schedule
+// (COP0.cpp), never a guest GPR, so the seam keeps the callee-saved pins in
+// their registers.
+void recERET()
+{
+	const u32 eret_pc = pc - 4; // pc is past the ERET
+	recBranchCallNoGprWrite(Interp::ERET, 0);
+	recEmitEretTargetCheck(eret_pc);
+}
+
+void recEI()
+{
+	recBranchCallNoGprWrite(Interp::EI, 0);
+}
 
 // DI — inline, non-branching. Unlike EI (which must branch so newly-enabled
 // interrupts fire), disabling interrupts needs no block exit, so DI is emitted
@@ -182,9 +206,10 @@ void recDI()
 // the helper wrote (MTC0 Status/Compare reschedule nextEventCycle too).
 static void emitFlushBlockCycles()
 {
-	u32 cycles = scaleblockcycles_clear();
+	u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 	if (cycles != 0)
 		armAsm->Add(RECCYCLE, RECCYCLE, cycles);
+	recEeNoteChargeSite(EeChargeSite::Cop0FlushCycles);
 
 	armFlushCycleDelta();
 }
@@ -194,9 +219,10 @@ static void emitFlushBlockCycles()
 // delta and no longer holds the absolute value).
 static void emitFlushBlockCyclesAbs(const a64::Register& absOut)
 {
-	u32 cycles = scaleblockcycles_clear();
+	u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 	if (cycles != 0)
 		armAsm->Add(RECCYCLE, RECCYCLE, cycles);
+	recEeNoteChargeSite(EeChargeSite::Cop0FlushCyclesAbs);
 
 	armAsm->Ldr(absOut, armCpuRegMem(&cpuRegs.nextEventCycle));
 	armAsm->Add(absOut, RECCYCLE, absOut);
@@ -323,13 +349,14 @@ void recMTC0()
 		case 12: // Status — has side effects (interrupt check)
 		case 16: // Config — has side effects
 		case 25: // Performance counters
-			iFlushCall(FLUSH_INTERPRETER);
+			// Interp::MTC0 reads GPR[rt] and writes no guest GPR (COP0.cpp), so
+			// store rt's pin and the caller-saved pins rather than all nine,
+			// and restore the caller-saved pins the C call clobbered.
+			iFlushCall(FLUSH_INTERPRETER | FLUSH_KEEP_PINS);
 			emitFlushBlockCycles();
-			armFlushEEClobberedPins(); // lazy-dirty seam: pairs with the reload below
+			armFlushEEPinsForCall(1u << _Rt_);
 			armEmitCall((void*)Interp::MTC0);
 			emitReloadCycle();
-			// MTC0 writes no guest GPRs; restore the caller-saved pins the
-			// C call clobbered.
 			armReloadEEClobberedPins();
 			return;
 

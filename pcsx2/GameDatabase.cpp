@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "GameDatabase.h"
+
+#include "AutoTune/AutoTuneApplier.h"
 #ifdef ARMSX2_EMBEDDED_RESOURCES
 #include "EmbeddedResources.h"
 #endif
 #include "GS/GS.h"
 #include "Host.h"
+#include "VMManager.h"
 #include "IconsFontAwesome.h"
 #include "vtlb.h"
 
@@ -434,6 +437,7 @@ static const char* s_gs_hw_fix_names[] = {
 	"PCRTCOffsets",
 	"PCRTCOverscan",
 	"coalesceRenderPasses",
+	"nativeCounterDraws",
 	"trilinearFiltering",
 	"skipDrawStart",
 	"skipDrawEnd",
@@ -453,6 +457,7 @@ static const char* s_gs_hw_fix_names[] = {
 	"recommendedBlendingLevel",
 	"recommendedAccurateAlphaTest",
 	"recommendedHWAA1",
+	"backThread",
 	"hwDownloadMode",
 	"getSkipCount",
 	"beforeDraw",
@@ -494,6 +499,7 @@ bool GameDatabaseSchema::isUserHackHWFix(GSHWFixId id)
 		case GSHWFixId::RecommendedBlendingLevel:
 		case GSHWFixId::PCRTCOffsets:
 		case GSHWFixId::PCRTCOverscan:
+		case GSHWFixId::BackThread:
 		case GSHWFixId::GetSkipCount:
 		case GSHWFixId::BeforeDraw:
 		case GSHWFixId::MoveHandler:
@@ -685,6 +691,12 @@ void GameDatabaseSchema::GameEntry::applyGameFixes(
 		// Legacy note - speedhacks are setup in the GameDB as integer values, but
 		// are effectively booleans like the gamefixes
 		config.Speedhacks.Set(it.first, it.second);
+
+		// Record that the database set the EE cycle rate: the resolved selector cannot say so
+		// afterwards, and the dynamic governor only moves a rate nobody claimed.
+		if (it.first == SpeedHack::EECycleRate)
+			config.GameDBSetEECycleRate = true;
+
 		if (!quiet)
 		{
 			Console.WriteLn("GameDB: Setting Speedhack '%s' to [mode=%d]",
@@ -792,6 +804,9 @@ bool GameDatabaseSchema::GameEntry::configMatchesHWFix(const Pcsx2Config::GSOpti
 		case GSHWFixId::CoalesceRenderPasses:
 			return (static_cast<int>(config.CoalesceRenderPasses) == value);
 
+		case GSHWFixId::NativeCounterDraws:
+			return (config.UpscaleMultiplier <= 1.0f || static_cast<int>(config.UserHacks_NativeCounterDraws) == value);
+
 		case GSHWFixId::Mipmap:
 			return (static_cast<int>(config.HWMipmap) == value);
 
@@ -834,6 +849,9 @@ bool GameDatabaseSchema::GameEntry::configMatchesHWFix(const Pcsx2Config::GSOpti
 
 		case GSHWFixId::CPUCLUTRender:
 			return (config.UserHacks_CPUCLUTRender == value);
+
+		case GSHWFixId::BackThread:
+			return (config.BackThread == (value != 0));
 
 		case GSHWFixId::GPUTargetCLUT:
 			return (static_cast<int>(config.UserHacks_GPUTargetCLUTMode) == value);
@@ -1018,6 +1036,10 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 				config.CoalesceRenderPasses = (value > 0);
 				break;
 
+			case GSHWFixId::NativeCounterDraws:
+				config.UserHacks_NativeCounterDraws = (value > 0);
+				break;
+
 			case GSHWFixId::Mipmap:
 				config.HWMipmap = (value > 0);
 				break;
@@ -1094,6 +1116,14 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 				config.UserHacks_CPUCLUTRender = value;
 				break;
 
+			case GSHWFixId::BackThread:
+			{
+				// A recommendation, not an order: it can turn the split on, never off, and only on a host with the cores for it.
+				if (value != 0 && !config.BackThread && VMManager::Internal::CanSplitGS())
+					config.BackThread = true;
+			}
+			break;
+
 			case GSHWFixId::GPUTargetCLUT:
 			{
 				if (value >= 0 && value <= static_cast<int>(GSGPUTargetCLUTMode::InsideTarget))
@@ -1138,7 +1168,8 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 
 			case GSHWFixId::RecommendedBlendingLevel:
 			{
-				if (quiet)
+				// Quiet also while auto-tune applies a trial: a toast per apply stacks up (see AutoTune::IsApplyingSettings).
+				if (quiet || AutoTune::IsApplyingSettings())
 					break;
 
 				if (!is_sw_renderer && value >= 0 && value <= static_cast<int>(AccBlendLevel::Maximum) && static_cast<int>(EmuConfig.GS.AccurateBlendingUnit) < value)
@@ -1172,7 +1203,7 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 
 			case GSHWFixId::RecommendedAccurateAlphaTest:
 			{
-				if (quiet)
+				if (quiet || AutoTune::IsApplyingSettings())
 					break;
 
 				if (!is_sw_renderer && value >= 0 && value <= 1 &&
@@ -1196,7 +1227,7 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(
 
 			case GSHWFixId::RecommendedHWAA1:
 			{
-				if (quiet)
+				if (quiet || AutoTune::IsApplyingSettings())
 					break;
 
 				if (!is_sw_renderer && value >= 0 && value <= 1 &&
@@ -1313,15 +1344,15 @@ std::vector<GameDatabaseSchema::GameEntry::ClaimableSetting> GameDatabaseSchema:
 
 void GameDatabase::loadFile(const std::string& path, const std::string& name, bool is_override)
 {
-	std::optional<std::string> buffer = FileSystem::ReadFileToString(path.c_str());
+	std::optional<std::string> buffer;
 #ifdef ARMSX2_EMBEDDED_RESOURCES
-	// Same deal as the shaders: a core is handed a system directory and there is
-	// no telling what is in it. Without the database every game runs without its
-	// fixes and patches, which is not a failure anyone would connect back to a
-	// missing file, so carry a copy.
-	if (!buffer.has_value() && !is_override)
-		buffer = EmbeddedResources::Read(name.c_str());
+	// As with the shaders, the built-in copy wins over the resources directory.
+	// Without the database every game runs without its fixes and patches, which
+	// is not a failure anyone would connect back to a missing or stale file.
+	buffer = EmbeddedResources::Read(name.c_str());
 #endif
+	if (!buffer.has_value())
+		buffer = FileSystem::ReadFileToString(path.c_str());
 	if (!buffer.has_value())
 	{
 		// Override file is optional — silent skip when not shipped.
@@ -1382,19 +1413,33 @@ void GameDatabase::initDatabase()
 		/*is_override=*/true);
 }
 
-void GameDatabase::ensureLoaded()
+// The Android library can look a game up before the core has set its folders, and on the first launch
+// after an update the shipped resources are still being written then. A load at that point finds no file,
+// and call_once kept that empty database for the rest of the session, so no game got its fixes until the
+// app was restarted. Nothing loads until the resources folder is known; until then a lookup finds nothing.
+static bool loadOnceFolderIsSet()
 {
+	if (EmuFolders::Resources.empty())
+		return false;
+
 	std::call_once(s_load_once_flag, []() {
 		Common::Timer timer;
 		Console.WriteLn(fmt::format("GameDB: Has not been initialized yet, initializing..."));
-		initDatabase();
+		GameDatabase::initDatabase();
 		Console.WriteLn("GameDB: %zu games on record (loaded in %.2fms)", s_game_db.size(), timer.GetTimeMilliseconds());
 	});
+	return true;
+}
+
+void GameDatabase::ensureLoaded()
+{
+	loadOnceFolderIsSet();
 }
 
 const GameDatabaseSchema::GameEntry* GameDatabase::findGame(const std::string_view serial)
 {
-	GameDatabase::ensureLoaded();
+	if (!loadOnceFolderIsSet())
+		return nullptr;
 
 	auto iter = s_game_db.find(StringUtil::toLower(serial));
 	return (iter != s_game_db.end()) ? &iter->second : nullptr;
@@ -1402,7 +1447,8 @@ const GameDatabaseSchema::GameEntry* GameDatabase::findGame(const std::string_vi
 
 std::vector<std::pair<std::string, const GameDatabaseSchema::GameEntry*>> GameDatabase::findArcadeGames()
 {
-	GameDatabase::ensureLoaded();
+	if (!loadOnceFolderIsSet())
+		return {};
 
 	std::vector<std::pair<std::string, const GameDatabaseSchema::GameEntry*>> games;
 	for (const auto& [serial, entry] : s_game_db)

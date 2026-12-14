@@ -25,14 +25,20 @@
 #include "Host.h"
 #include "R3000A.h"
 #include "R5900.h"
+#include "IopThread/IopThreadMode.h"
 #include "arm64/BaseblockEx-arm64.h"
+#include "arm64/BlockLut-arm64.h"
+#include "arm64/RecCrashReport-arm64.h"
+#include "arm64/RecErrorReport-arm64.h"
 #include "R5900OpcodeTables.h"
+#include "R5900IssueModel.h"
 #include "Common.h"
 #include "VMManager.h"
 #include "Patch.h"
 #include "Config.h"
 #include "vtlb.h"
 #include "Dmac.h"
+#include "EECycleRate.h"
 #include "GS.h"
 #ifdef PCSX2_RECOMPILER_TESTS
 #include "ee_divtrace.h" // diagnostic divergence-trace hooks (test builds only)
@@ -63,6 +69,96 @@ u32 target;
 u32 s_nBlockCycles;
 bool s_nBlockInterlocked;
 
+// The issue model's state for the path being compiled (R5900IssueModel.h).
+// Each instruction adds what it costs the path to s_nBlockCycles as it is
+// compiled; each exit adds its constant. The interpreter runs the same model as
+// it executes, so the two charge a path the same.
+static R5900::Issue::State s_eeIssue;
+// The current flow's exit has been charged: SetBranchImm and its kin are
+// reached from one another, and charge it once.
+static bool s_eeIssueExitCharged = false;
+
+// Eighths of a cycle per model cycle: one cycle, two with dual issue off.
+static u32 recEeIssueEighths()
+{
+	return 8 * (2 - ((cpuRegs.CP0.n.Config >> 18) & 0x1));
+}
+
+// The flow leaving toward `target` charges its path's exit: taken, not taken,
+// a branch-likely not taken, or a register jump, from the branch the path
+// holds.
+static void recEeIssueChargeExit(u32 target)
+{
+	if (s_eeIssueExitCharged)
+		return;
+	s_eeIssueExitCharged = true;
+	s_nBlockCycles += R5900::Issue::EndCost(s_eeIssue, R5900::Issue::ExitFor(s_eeIssue, target)) * recEeIssueEighths();
+}
+
+// The block ends at `next_pc` without a branch: a page edge, an existing block
+// or a loop head at next_pc, a forced event test. The next block starts a new
+// path at next_pc, as a branch to it would. Entered by falling through from
+// here, the path really goes on, so this block charges the difference: the
+// rest of the path (to its next delay slot, page edge or instruction that ends
+// a path) costed as a continuation of this one, less what the blocks after it
+// charge for it from a fresh start. The interpreter runs the path as one and
+// charges the same. (A page edge ends the path in both engines; then the
+// difference is only what a divide still running is owed.)
+static void recEeIssueChargeCut(u32 next_pc)
+{
+	using namespace R5900::Issue;
+	if (s_eeIssueExitCharged)
+		return;
+	s_eeIssueExitCharged = true;
+	if (s_eeIssue.steps == 0)
+		return;
+	if (s_eeIssue.complete)
+	{
+		// The path ended at a not-taken branch's delay slot.
+		s_nBlockCycles += EndCost(s_eeIssue, ExitFor(s_eeIssue, next_pc)) * recEeIssueEighths();
+		return;
+	}
+	State carried = s_eeIssue;
+	State fresh;
+	Reset(fresh);
+	s32 diff = 0;
+	for (u32 p = next_pc, n = 0; n < 1024; p += 4, n++)
+	{
+		// A page edge ends the path in both engines. (A delay slot across it is
+		// not followed: the next page may not be mapped at compile time.)
+		if (carried.complete || (p & 0xFFF) == 0)
+			break;
+		const u32 code = memRead32(p);
+		diff += static_cast<s32>(Step(carried, p, code)) - static_cast<s32>(Step(fresh, p, code));
+		if (EndsPath(code))
+			break;
+	}
+	diff += static_cast<s32>(EndCost(carried, ExitFor(carried, 0))) - static_cast<s32>(EndCost(fresh, ExitFor(fresh, 0)));
+	const s32 eighths = diff * static_cast<s32>(recEeIssueEighths());
+	// A continuation can be one cycle cheaper than a fresh start (its first
+	// instruction joins the last cycle here). Never below zero.
+	if (eighths < 0 && static_cast<u32>(-eighths) > s_nBlockCycles)
+		s_nBlockCycles = 0;
+	else
+		s_nBlockCycles = static_cast<u32>(static_cast<s32>(s_nBlockCycles) + eighths);
+}
+
+// The instruction just compiled by recBranchCall ends the block and the path:
+// SYSCALL, BREAK, a trap, ERET or EI (R5900::Issue::EndsPath), or a branch run
+// by the interpreter, whose delay slot it runs too.
+static void recEeIssueChargeCall()
+{
+	if (s_eeIssueExitCharged)
+		return;
+	s_eeIssueExitCharged = true;
+	s_nBlockCycles += R5900::Issue::EndCost(s_eeIssue, R5900::Issue::Exit::None) * recEeIssueEighths();
+}
+
+void recEeIssueForkRestored()
+{
+	s_eeIssueExitCharged = false;
+}
+
 bool g_recompilingDelaySlot = false;
 bool g_cpuFlushedPC = false;
 bool g_cpuFlushedCode = false;
@@ -78,6 +174,7 @@ bool g_maySignalException = false;
 // g_eeUnalignedFuseCount is a diagnostic/test tally.
 bool g_eeUnalignedFused = false;
 u32 g_eeUnalignedFuseCount = 0;
+u32 g_eeShiftPairPc = ~0u;
 
 // Constant propagation — defined here, declared extern in iR5900-arm64.h
 
@@ -102,6 +199,9 @@ static u8* recPtrEnd = nullptr;
 // rec region, so fastmem fault range checks and perf bucketing are unaffected.
 // Bump-allocated; recycled only by the full cache reset, like block memory.
 static u8* s_coldBase = nullptr;
+// Where blocks start: the dispatchers and stubs recResetRaw generates come
+// first. For the crash post-mortem.
+static u8* s_blocksStart = nullptr;
 static u8* s_coldPtr = nullptr;
 static u8* s_coldPtrEnd = nullptr;
 
@@ -121,7 +221,7 @@ static bool s_nBlockFF;
 // Exposed for the LDL/LDR fusion in recVTLB-arm64.cpp (same-block partner check).
 u32 recCurrentBlockEndPC() { return s_nEndBlock; }
 
-static DynamicHeapArray<BASEBLOCK, 4096> recLutReserve_RAM;
+static BlockLut recLutReserve_RAM;
 static DynamicHeapArray<BASEBLOCK, 4096> recLutUnmapped;
 static DynamicHeapArray<u8> recRAMCopy;
 static size_t recLutEntries = 0;
@@ -163,12 +263,20 @@ static u8 manual_counter[Ps2MemSize::TotalRam / 4096] = {};
 // Forward declarations
 static void recRecompile(const u32 startpc);
 static void recResetRaw();
-static void recExitExecution();
+[[noreturn]] static void recExitExecution();
 static void recSafeExitExecution();
 #ifdef PCSX2_RECOMPILER_TESTS
 static bool harnessShouldExit();
 #endif
-static void recError(u32 error);
+// recError's codes. RecErrorExit passes w0-w2 through as its arguments.
+enum RecErrorCode : u32
+{
+	kRecErrorUnmappedPage = 0,
+	kRecErrorUnalignedJump = 1, // jump_pc and jump_rs are the jump's; its target is in cpuRegs.pc
+	kRecErrorUnalignedEntry = 2, // the pc was unaligned on entry; the others are unused
+	kRecErrorUnalignedEret = 3, // jump_pc is the ERET's; it returned to cpuRegs.pc
+};
+[[noreturn]] static void recError(u32 error, u32 jump_pc, u32 jump_rs);
 static void dyna_block_discard(u32 start, u32 sz);
 static void dyna_page_reset(u32 start, u32 sz);
 static void iopClearRecLUT(BASEBLOCK* base, int count);
@@ -192,6 +300,7 @@ static const void* EnterRecompiledCode = nullptr;
 static const void* DispatchBlockDiscard = nullptr;
 static const void* DispatchPageReset = nullptr;
 static const void* UnmappedRecLUTPage = nullptr;
+static const void* RecErrorExit = nullptr;
 
 // B.cond and CBZ reach ±1MB. The dispatchers are generated at the base of a
 // code cache tens of megabytes deep, so past its first megabyte the event
@@ -242,27 +351,65 @@ static constexpr bool s_condVeneerForced = false;
 const void* g_fpuGuardMaskStub = nullptr;
 #endif
 
+#ifdef PCSX2_RECOMPILER_TESTS
+// Runs inside recEventTest, after the shared event test, as host code
+// reached from there would: interrupt delivery, or a savestate save from the
+// message pump at vsync. The harness runs with no VM, where the shared event
+// test returns early, so this is how a test puts work there.
+void (*g_eeHarnessEventTestHook)() = nullptr;
+#endif
+
+// One instance per IOP thread mode. The dispatcher stub calls the instance of the mode in effect when
+// it was generated (_DynGen_DispatcherEvent), so the Off instance carries no test of the mode.
+template <IopThreadMode M>
 static void recEventTest()
 {
 	eeEventTestIsActive = true;
-	_cpuEventTest_Shared();
+	_cpuEventTest_Shared<M>();
 	eeEventTestIsActive = false;
 
-	if (eeRecExitRequested.load(std::memory_order_acquire))
+	// A relaxed load, and the acquire as a fence on the taken path. An acquire load (LDAR) may not
+	// complete before an earlier release store (STLR) has, and the Threaded event test has just made
+	// one, of the IOP's watermark, to a line the IOP thread is reading: an LDAR here would wait for
+	// that line on every event test. Same guarantee: a relaxed load that reads the release store of
+	// `true` in recSafeExitExecution, followed by an acquire fence, synchronizes with that store, so
+	// what the requesting thread wrote before it is visible to the exit below. Reading `false`
+	// gives nothing to depend on: `false` is stored only by this thread.
+	if (eeRecExitRequested.load(std::memory_order_relaxed))
 	{
+		std::atomic_thread_fence(std::memory_order_acquire);
 		eeRecExitRequested.store(false, std::memory_order_relaxed);
 		recExitExecution();
 	}
 
 #ifdef PCSX2_RECOMPILER_TESTS
-	if (harnessShouldExit())
-		recExitExecution();
+	if (g_eeHarnessActive)
+	{
+		if (g_eeHarnessEventTestHook)
+			g_eeHarnessEventTestHook();
+		if (harnessShouldExit())
+			recExitExecution();
+	}
 #endif
 
 	if (eeRecNeedsReset)
 	{
 		eeRecNeedsReset = false;
 		recResetRaw();
+	}
+}
+
+static const void* RecEventTestFor(IopThreadMode mode)
+{
+	switch (mode)
+	{
+		case IopThreadMode::Lockstep:
+			return reinterpret_cast<const void*>(&recEventTest<IopThreadMode::Lockstep>);
+		case IopThreadMode::Threaded:
+			return reinterpret_cast<const void*>(&recEventTest<IopThreadMode::Threaded>);
+		case IopThreadMode::Off:
+		default:
+			return reinterpret_cast<const void*>(&recEventTest<IopThreadMode::Off>);
 	}
 }
 
@@ -340,12 +487,21 @@ static const void* _DynGen_DispatcherEvent()
 	// modifies cpuRegs.cycle (e.g. fast-forwarding to nextEventCycle) and
 	// reschedules nextEventCycle itself.
 	armFlushCycleDelta();
-	armFlushEEGPRPins(); // lazy-dirty seam: savestate save / VM exit read GPR memory
-	armEmitCall((void*)recEventTest);
+	// Store every pin: a savestate save from the host message pump at vsync
+	// reads GPR memory, and recExitExecution leaves with only memory.
+	armFlushEEGPRPins();
+	armEmitCall(RecEventTestFor(IopThread::GetMode()));
 	armReloadCycleDelta();
-	// Event processing can rewrite every guest GPR (savestate load on the EE
-	// thread, debugger pokes at a pause point) — refresh the pin mirrors.
-	armReloadEEGPRPins();
+	// A normal return means nothing wrote guest GPR memory: interrupt and
+	// exception delivery write only CP0 and pc, and whatever does rewrite GPRs
+	// (savestate load, VM reset, a recompiler reset from a settings change)
+	// also requests an exit, so recEventTest leaves through recExitExecution
+	// and EnterRecompiledCode reloads every pin on the way back in. The
+	// callee-saved pins are still in their registers; reload only the ones
+	// the call destroyed. The stub's bytes stay a compile-time constant,
+	// which an in-place reset from recEventTest relies on: it returns into
+	// the regenerated copy at the same offset.
+	armReloadEEClobberedPins();
 	return retval; // falls through to DispatcherReg
 }
 
@@ -438,11 +594,26 @@ static const void* _DynGen_DispatchPageReset()
 	return retval;
 }
 
+// Every recLUT entry of an unmapped page points here. Falls into RecErrorExit.
 static const void* _DynGen_UnmappedRecLUTPage()
 {
 	u8* retval = armGetCurrentCodePointer();
 	armAsm->Mov(RWARG1, 0);
-	armEmitCall((void*)(void(*)(u32))recError);
+	return retval;
+}
+
+// Leaves generated code for good through recError, with w0-w2 its arguments
+// (w0 the code). Jumped to, not called. recExitExecution restores only the host
+// registers fastjmp_set saved, so the cycle count and the pinned guest
+// registers are stored first, as DispatcherEvent does before an exit from
+// recEventTest.
+static const void* _DynGen_RecErrorExit()
+{
+	u8* retval = armGetCurrentCodePointer();
+	armFlushCycleDelta();
+	armFlushEEGPRPins();
+	armEmitCall((void*)recError);
+	armAsm->Brk(0); // recError does not return
 	return retval;
 }
 
@@ -506,6 +677,7 @@ static void _DynGen_Dispatchers()
 	DispatchBlockDiscard = _DynGen_DispatchBlockDiscard();
 	DispatchPageReset = _DynGen_DispatchPageReset();
 	UnmappedRecLUTPage = _DynGen_UnmappedRecLUTPage();
+	RecErrorExit = _DynGen_RecErrorExit(); // must follow UnmappedRecLUTPage
 
 	// Block linker: stale / not-yet-compiled link sites divert to
 	// DispatcherReg — re-dispatch from the pc the site's tail already
@@ -522,23 +694,50 @@ static void _DynGen_Dispatchers()
 //  Error handling
 // =====================================================================================================
 
-static void recError(u32 error)
+[[noreturn]] static void recError(u32 error, u32 jump_pc, u32 jump_rs)
 {
-	switch (error)
+	if (error == kRecErrorUnmappedPage)
 	{
-		case 0:
-			Host::ReportErrorAsync("R5900 Exception",
-				fmt::format("Unrecognized opcode (PC: 0x{:08x})", cpuRegs.pc));
-			break;
-
-		case 1:
-			Host::ReportErrorAsync("R5900 Exception",
-				fmt::format("Jump to unaligned address (PC: 0x{:08x})", cpuRegs.pc));
-			break;
+		Host::ReportErrorAsync("R5900 Exception",
+			fmt::format("Jump to unmapped recLUT page (PC: 0x{:08x})", cpuRegs.pc));
+		RecErrorReport::LogEe(RecErrorReport::Kind::UnmappedPage, std::nullopt);
+	}
+	else if (error == kRecErrorUnalignedEret)
+	{
+		Host::ReportErrorAsync("R5900 Exception",
+			fmt::format("ERET to unaligned address (PC: 0x{:08x})", cpuRegs.pc));
+		RecErrorReport::LogEeEret(jump_pc);
+	}
+	else
+	{
+		Host::ReportErrorAsync("R5900 Exception",
+			fmt::format("Jump to unaligned address (PC: 0x{:08x})", cpuRegs.pc));
+		std::optional<RecErrorReport::Jump> jump;
+		if (error == kRecErrorUnalignedJump)
+			jump = RecErrorReport::Jump{jump_pc, jump_rs, cpuRegs.pc};
+		RecErrorReport::LogEe(RecErrorReport::Kind::UnalignedJump, jump);
 	}
 
+	// Runs on the EE thread with fastjmp_set armed, so it can leave at once.
+	// Cpu->ExitExecution only sets the flag the next event test reads, and the
+	// generated code that called this has no path back to an event test.
 	VMManager::SetPaused(true);
-	Cpu->ExitExecution();
+	recExitExecution();
+}
+
+void recEmitEretTargetCheck(u32 eret_pc)
+{
+	// ERET takes the pc from EPC or ErrorEPC, which the guest can set to
+	// anything. The pins and the cycle count are live in their registers here
+	// (recBranchCallNoGprWrite reloaded them), which RecErrorExit expects. The
+	// error path is out of line: three instructions on the normal one.
+	armAsm->Ldr(RWSCRATCH, armCpuRegMem(&cpuRegs.pc));
+	armAsm->Tst(RWSCRATCH, 3);
+	recEmitColdIslandBranch(a64::ne, [eret_pc]() {
+		armAsm->Mov(a64::w1, eret_pc);
+		armAsm->Mov(RWARG1, kRecErrorUnalignedEret);
+		armEmitJmp(RecErrorExit);
+	});
 }
 
 // =====================================================================================================
@@ -634,8 +833,10 @@ void iFlushCall(int flushtype)
 
 	// Lazy-dirty pin seam (EE-SRA 2 WS-B; no-op in write-through mode).
 	// Flush ALL pins only before GPR-READING callees — the exact
-	// FLUSH_INTERPRETER mode (recCall/recBranchCall interpreter fallbacks,
-	// Interp::MTC0). FLUSH_EVERYTHING at block tails is NOT a C seam: dirty
+	// FLUSH_INTERPRETER mode (recCall/recBranchCall interpreter fallbacks).
+	// FLUSH_KEEP_PINS opts out for callees with a known read set and no GPR
+	// writes (recBranchCallNoGprWrite, Interp::MTC0), whose call sites store
+	// only the pins they need. FLUSH_EVERYTHING at block tails is NOT a C seam: dirty
 	// pins deliberately ride across the dispatcher in their registers (the
 	// entire prize), and the JIT-exit paths (JITCompile/DispatcherEvent
 	// stubs) flush explicitly. Lighter modes flush nothing here — their
@@ -644,7 +845,7 @@ void iFlushCall(int flushtype)
 	// materializes through the pin first. First lazy census with the naive
 	// FLUSH_ALL_X86 gate: +224k emitted Strs (+20%) — placement is the
 	// whole game here.
-	if ((flushtype & FLUSH_INTERPRETER) == FLUSH_INTERPRETER)
+	if ((flushtype & FLUSH_INTERPRETER) == FLUSH_INTERPRETER && !(flushtype & FLUSH_KEEP_PINS))
 		armFlushEEGPRPins();
 
 #if 0
@@ -729,9 +930,11 @@ void recBranchCall(void (*func)())
 	// before the C call — the interpreter's intEventTest reads
 	// cpuRegs.cycle. Re-derive after, so the g_branch=2 exit code that
 	// follows can keep using RECCYCLE.
-	u32 cycles = scaleblockcycles_clear();
+	recEeIssueChargeCall();
+	u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 	if (cycles > 0)
 		armAsm->Add(RECCYCLE, RECCYCLE, cycles);
+	recEeNoteChargeSite(EeChargeSite::BranchCall);
 
 	armFlushCycleDelta();
 
@@ -742,15 +945,55 @@ void recBranchCall(void (*func)())
 	armReloadEEGPRPins();
 }
 
+// recBranchCall for a callee that reads at most the guest GPRs in `gpr_reads`
+// (bit n = GPR n) from memory and writes none: ERET, EI, and SYSCALL when the
+// call number is a constant the interpreter has no case for. The full seam
+// stores all nine pins and reloads all nine; this one stores the pins the
+// callee reads plus the caller-saved pins, and reloads only the caller-saved
+// ones. Callee-saved pins stay dirty in their registers across the call and
+// across the dispatcher, under the same rule as any block tail: every later
+// C reader of GPR memory (the event-test and compile stubs, interpreter
+// fallbacks) stores the pins itself first.
+//
+// The callee must not write a guest GPR. A write would land in memory behind
+// a callee-saved pin that is not reloaded, and the pin would overwrite it at
+// the next flush.
+void recBranchCallNoGprWrite(void (*func)(), u32 gpr_reads)
+{
+	const u32 saved_pc = pc;
+	pc += interpCallFlushPcBias(); // see recCall
+	iFlushCall(FLUSH_INTERPRETER | FLUSH_KEEP_PINS);
+	pc = saved_pc;
+
+	recEeIssueChargeCall();
+	u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
+	if (cycles > 0)
+		armAsm->Add(RECCYCLE, RECCYCLE, cycles);
+	recEeNoteChargeSite(EeChargeSite::BranchCallNoGprWrite);
+
+	armFlushCycleDelta();
+	armFlushEEPinsForCall(gpr_reads);
+
+	armEmitCall((void*)func);
+	g_branch = 2;
+
+	armReloadCycleDelta();
+	armReloadEEClobberedPins();
+}
+
 // s_nBlockCycles is 3-bit fixed point. Divide by 8 when done!
 // Scaling blocks under 40 cycles seems to produce countless problems, so let's try to avoid them.
 // Matches x86 scaleblockcycles_calculation() in ix86-32/iR5900.cpp
 #define DEFAULT_SCALED_BLOCKS() (s_nBlockCycles >> 3)
 
-static u32 scaleblockcycles_calculation()
+// The scaler for an explicit selector. The production entry point below passes the
+// live effective one; the encoding-form classifier passes each selector the governor
+// could move to, to see what this block would be charged there. Keep this the only
+// copy of the formula besides the interpreter's: a slip in either is a silent timing
+// change (ee_rec_cycle_rate_tests).
+static u32 scaleblockcycles_calculation_for(s8 cyclerate)
 {
 	const bool lowcycles = (s_nBlockCycles <= 40);
-	const s8 cyclerate = EmuConfig.Speedhacks.EECycleRate;
 	u32 scale_cycles = 0;
 
 	if (cyclerate == 0 || lowcycles || cyclerate < -99 || cyclerate > 3)
@@ -771,11 +1014,16 @@ static u32 scaleblockcycles_calculation()
 	return (scale_cycles < 1) ? 1 : scale_cycles;
 }
 
-u32 scaleblockcycles_clear()
+static u32 scaleblockcycles_calculation()
+{
+	return scaleblockcycles_calculation_for(EECycleRate::GetEffective());
+}
+
+static u32 scaleblockcycles_clear_impl()
 {
 	const u32 scaled = scaleblockcycles_calculation();
 
-	const s8 cyclerate = EmuConfig.Speedhacks.EECycleRate;
+	const s8 cyclerate = EECycleRate::GetEffective();
 	const bool lowcycles = (s_nBlockCycles <= 40);
 
 	if (!lowcycles && cyclerate > 1)
@@ -785,6 +1033,368 @@ u32 scaleblockcycles_clear()
 
 	return scaled;
 }
+
+// Charge sites emitted since the last reset. Counted in scaleblockcycles_clear()
+// rather than at each emitter: every emitter calls it once per site, and the scaler
+// floors its charge at 1 (pinned by ee_rec_cycle_rate_tests), so a consumed charge
+// always has an instruction emitted for it.
+static u32 s_eeChargeSites = 0;
+
+// Sites whose charge would not stay in one instruction across the governor's
+// window, and blocks holding at least one of them.
+static u32 s_eeFormChangeSites = 0;
+static u32 s_eeFormChangeBlocks = 0;
+static bool s_eeBlockHasFormChange = false;
+
+// Does `charge` still fit the single-instruction form this site was emitted
+// in? A charge that stops fitting cannot be patched in place: vixl would emit a
+// longer sequence for it, and there is no room on the page.
+//
+// The MOVZ test is deliberately the narrow one. vixl also reaches one
+// instruction through MOVN or an ORR-immediate for some values, so for that site
+// the count below is an upper bound. Failing at all takes a charge over 65535,
+// which no realistic block reaches.
+static bool eeChargeFitsForm(u32 charge, EeChargeForm form)
+{
+	switch (form)
+	{
+		case EeChargeForm::AddImm12:
+			// vixl Assembler::IsImmAddSub. Anything else makes AddSubMacro
+			// acquire a scratch register and emit a materialise-then-add of
+			// two to five instructions.
+			return (charge <= 0xfffu) || (((charge >> 12) <= 0xfffu) && ((charge & 0xfffu) == 0));
+
+		case EeChargeForm::MovzImm16:
+			// vixl Assembler::IsImmMovz for a 32-bit destination: at least one
+			// of the two halfwords clear.
+			return ((charge & 0xffff0000u) == 0) || ((charge & 0x0000ffffu) == 0);
+	}
+	return false;
+}
+
+// Whether this site's charge stops being a single instruction at any selector in
+// the governor's window, [GetFloor(), GetConfigured()] (at most three values).
+// Returns true when it does: such a site cannot be repaired by rewriting its
+// immediate, so the transition pass invalidates and recompiles its block instead.
+static bool eeClassifyChargeForm(EeChargeForm form)
+{
+	const s8 floor = EECycleRate::GetFloor();
+	const s8 top = EECycleRate::GetConfigured();
+
+	for (int sel = floor; sel <= top; sel++)
+	{
+		if (eeChargeFitsForm(scaleblockcycles_calculation_for(static_cast<s8>(sel)), form))
+			continue;
+
+		s_eeFormChangeSites++;
+		if (!s_eeBlockHasFormChange)
+		{
+			s_eeBlockHasFormChange = true;
+			s_eeFormChangeBlocks++;
+		}
+		return true;
+	}
+	return false;
+}
+
+// The charge-site side table: one record per emitted charge, so a cycle-rate
+// transition can rewrite the immediates in place instead of resetting the
+// recompiler.
+//
+// Records live in their own vectors rather than on BASEBLOCKEX, which is memcpy'd
+// on grow, memmove'd on insert and erased without destructors; a pointer field
+// there would need ownership handling on three paths that have none. A flat
+// vector also suits the pass, which walks in code-address order.
+//
+// Nothing prunes them. They grow by one record per site actually emitted, so they
+// are bounded by arena occupancy. Patching a record whose block has since been
+// recompiled writes into orphaned code, which nothing executes.
+
+// This site's charge leaves its single-instruction encoding form somewhere in
+// the governor's window, so its block cannot be repaired in place.
+static constexpr u8 kEeChargeUnpatchable = 1u << 0;
+
+// This site is the block's entry point, and is patchable while the block is live.
+// The only thing that overwrites an entry word is Arm64BaseBlocks::Remove/Invalidate,
+// which stamps a `B` redirect stub over it, so an entry record whose word no longer
+// decodes as its form belongs to a removed block and the pass skips it instead of
+// refusing.
+static constexpr u8 kEeChargeAtBlockEntry = 1u << 1;
+
+struct EeChargeRecord
+{
+	u32 offset;        // from the base of the arena this record's vector covers
+	u32 raw;           // s_nBlockCycles as this site saw it, before the mask
+	u32 owner_startpc; // the block that emitted it, so a flagged one is findable
+	u8  form;
+	u8  flags;
+};
+
+// Two vectors because the two arenas have different bases and are flushed as
+// separate ranges. Appended in emit order, which is increasing code address
+// within each arena.
+static std::vector<EeChargeRecord> s_eeChargeRecords;
+static std::vector<EeChargeRecord> s_eeColdChargeRecords;
+
+// scaleblockcycles_clear() knows the raw and the form but runs before the
+// emitter emits, so it cannot know the address. It parks what it has here and
+// recEeNoteChargeSite() picks it up one instruction later.
+static bool s_eeChargePending = false;
+static u32 s_eeChargePendingRaw = 0;
+static u32 s_eeChargePendingCharge = 0;
+static EeChargeForm s_eeChargePendingForm = EeChargeForm::AddImm12;
+static bool s_eeChargePendingUnpatchable = false;
+
+// Does the word at a charge site actually carry the form the emitter declared?
+// Checked at record time against what vixl really emitted, and again by the
+// patch pass before it writes.
+//
+//   ADD/ADDS (immediate), 64-bit:  sf=1 op=0 S=? 10001 sh imm12 Rn Rd
+//     0x91000000 (ADD) or 0xB1000000 (ADDS), bit 23 clear, Rn = Rd = RECCYCLE.
+//   MOVZ (32-bit):                 sf=0 opc=10 100101 hw imm16 Rd
+//     0x52800000 with hw = 0 and Rd = RWARG2.
+//
+// A charge that outgrew its immediate makes vixl acquire a scratch register
+// and emit a materialise-then-add, whose last instruction is the shifted-
+// REGISTER form of ADD (0x8B...). This test tells the two apart by reading the
+// page, not by trusting bookkeeping.
+static bool eeChargeSiteHasForm(u32 word, EeChargeForm form)
+{
+	switch (form)
+	{
+		case EeChargeForm::AddImm12:
+		{
+			const u32 fixed = word & 0xFF800000u;
+			if (fixed != 0x91000000u && fixed != 0xB1000000u)
+				return false;
+			return ((word & 0x1Fu) == RECCYCLE.GetCode()) &&
+			       (((word >> 5) & 0x1Fu) == RECCYCLE.GetCode());
+		}
+
+		case EeChargeForm::MovzImm16:
+			return ((word & 0xFF800000u) == 0x52800000u) && ((word & 0x00600000u) == 0) &&
+			       ((word & 0x1Fu) == RWARG2.GetCode());
+	}
+	return false;
+}
+
+// Rewrite only the immediate field, leaving every other bit as vixl emitted it
+// — the S bit that separates ADD from ADDS, the operand size, the registers.
+// Only meaningful when eeChargeFitsForm(charge, form) says the charge still
+// fits; the caller checks that first.
+static u32 eeEncodeChargeWord(u32 word, EeChargeForm form, u32 charge)
+{
+	switch (form)
+	{
+		case EeChargeForm::AddImm12:
+			// sh at bit 22, imm12 at 21..10. sh = 1 is the shifted-by-12 form
+			// vixl picks for a charge that is a multiple of 4096.
+			word &= ~0x007FFC00u;
+			return (charge <= 0xfffu) ? (word | (charge << 10))
+			                          : (word | 0x00400000u | ((charge >> 12) << 10));
+
+		case EeChargeForm::MovzImm16:
+			// hw at 22..21 (stays 0), imm16 at 20..5.
+			word &= ~0x007FFFE0u;
+			return word | (charge << 5);
+	}
+	return word;
+}
+
+#ifdef PCSX2_RECOMPILER_TESTS
+// The fraction of a cycle the charge-scaling test hook carries, in 1/8192.
+static u64 s_eeTestChargeAcc = 0;
+#endif
+
+u32 scaleblockcycles_clear(EeChargeForm form)
+{
+	s_eeChargeSites++;
+	pxAssertMsg(!s_eeChargePending,
+		"an EE cycle charge was computed and never recorded at a site");
+
+	// Before the impl: it masks s_nBlockCycles down to the retained remainder,
+	// and both the classifier and the side table need the raw this site saw.
+	s_eeChargePendingRaw = s_nBlockCycles;
+	s_eeChargePendingForm = form;
+	s_eeChargePendingUnpatchable = eeClassifyChargeForm(form);
+	s_eeChargePendingCharge = scaleblockcycles_clear_impl();
+	s_eeChargePending = true;
+
+#ifdef PCSX2_RECOMPILER_TESTS
+	// Test hook: every charge scaled by (1024 + extra) / 1024, the fraction
+	// carried at run time from one charge to the next, as the interpreter
+	// carries it. Emitted ahead of the site's own instruction, which stays the
+	// last one written.
+	if (const u32 extra = R5900::Issue::g_testExtraPer1024)
+	{
+		// x16 and x17 may hold anything here; they are saved around it.
+		const u32 consumed = s_eeChargePendingRaw - s_nBlockCycles;
+		const a64::Register addr = a64::x16;
+		const a64::Register acc = a64::x17;
+		armAsm->Stp(addr, acc, a64::MemOperand(a64::sp, -16, a64::PreIndex));
+		armAsm->Mov(addr, reinterpret_cast<uintptr_t>(&s_eeTestChargeAcc));
+		armAsm->Ldr(acc, a64::MemOperand(addr));
+		armAsm->Mov(addr, static_cast<u64>(consumed) * extra);
+		armAsm->Add(acc, acc, addr);
+		armAsm->Add(RECCYCLE, RECCYCLE, a64::Operand(acc, a64::LSR, 13));
+		armAsm->And(acc, acc, 0x1FFF);
+		armAsm->Mov(addr, reinterpret_cast<uintptr_t>(&s_eeTestChargeAcc));
+		armAsm->Str(acc, a64::MemOperand(addr));
+		armAsm->Ldp(addr, acc, a64::MemOperand(a64::sp, 16, a64::PostIndex));
+	}
+#endif
+
+	// The scaler floors at 1, so every caller below emits its charge
+	// instruction — the `if (cycles != 0) ... else Cmp` arms are dead. The
+	// record protocol depends on that: a caller that emitted nothing would
+	// leave the charge unconsumed and trip the assertion above at the next
+	// site.
+	pxAssert(s_eeChargePendingCharge >= 1);
+	return s_eeChargePendingCharge;
+}
+
+#ifdef PCSX2_RECOMPILER_TESTS
+// Per-emitter tally, for the coverage tests. Cleared with the rest of the
+// side table.
+static u32 s_eeChargeSiteByEmitter[static_cast<int>(EeChargeSite::Count)] = {};
+
+u32 recEeGetChargeSiteCountFor(EeChargeSite which)
+{
+	return s_eeChargeSiteByEmitter[static_cast<int>(which)];
+}
+#endif
+
+void recEeNoteChargeSite(EeChargeSite which)
+{
+#ifdef PCSX2_RECOMPILER_TESTS
+	s_eeChargeSiteByEmitter[static_cast<int>(which)]++;
+#else
+	(void)which;
+#endif
+
+	pxAssertMsg(s_eeChargePending, "an EE charge site was recorded with no charge behind it");
+	s_eeChargePending = false;
+
+	// The instruction just emitted. Taken from the cursor rather than from a
+	// pointer captured before the emit, because vixl may flush a literal pool
+	// on its way in — the last word written is the charge either way.
+	const u8* const site = armGetCurrentCodePointer() - 4;
+
+	// A charge can be a block's own entry point, even though the manual-protection
+	// check and pin reloads normally come first. Two ways in: a block whose first
+	// guest instruction is a COP2 op needing a VU0 sync emits its charge Add before
+	// anything else, on a page still write-protected, so there is no
+	// manual-protection prologue
+	// (EeVu0Cop2GuardMask.MultiplyAccumulateFormsMatchTheInterpreter compiles
+	// exactly that); and constant propagation, since `addiu t0, zero, 1` emits no
+	// code, so anything behind one lands on the entry.
+	//
+	// It is recorded, not refused: while the block is live the entry word is the
+	// ADD/ADDS this record describes, and patching only moves the immediate. The
+	// flag lets the pass recognise a removed block (the word is now a redirect
+	// stub) without mistaking it for the recompiler contradicting itself.
+	const bool at_block_entry =
+		(s_pCurBlockEx && reinterpret_cast<uptr>(site) == s_pCurBlockEx->fnptr);
+
+	const EeChargeForm form = s_eeChargePendingForm;
+	const u32 charge = s_eeChargePendingCharge;
+
+	u32 word = 0;
+	std::memcpy(&word, armGetWritableCodePtr(const_cast<u8*>(site)), sizeof(word));
+
+	const bool single = eeChargeSiteHasForm(word, form) &&
+	                    (eeEncodeChargeWord(word, form, charge) == word);
+	pxAssertMsg(!eeChargeFitsForm(charge, form) || single,
+		"an EE cycle-charge site did not emit the single instruction its form names");
+
+	u8 flags = 0;
+	if (s_eeChargePendingUnpatchable || !single)
+		flags |= kEeChargeUnpatchable;
+	if (at_block_entry)
+		flags |= kEeChargeAtBlockEntry;
+
+	// Which arena. Everything at or above s_coldBase is the cold side-exit
+	// arena (the constant pool above it holds no charge sites).
+	const bool cold = (s_coldBase != nullptr && site >= s_coldBase);
+	const u8* const base = cold ? s_coldBase : SysMemory::GetEERec();
+	std::vector<EeChargeRecord>& table = cold ? s_eeColdChargeRecords : s_eeChargeRecords;
+
+	pxAssert(site >= base);
+	table.push_back(EeChargeRecord{
+		static_cast<u32>(site - base),
+		s_eeChargePendingRaw,
+		s_pCurBlockEx ? s_pCurBlockEx->startpc : 0,
+		static_cast<u8>(form),
+		flags});
+}
+
+#ifdef PCSX2_RECOMPILER_TESTS
+u32 recEeGetChargeRecordCount()
+{
+	return static_cast<u32>(s_eeChargeRecords.size() + s_eeColdChargeRecords.size());
+}
+
+bool recEeArenaExtent(bool cold, uptr* base, u32* used)
+{
+	if (!s_coldBase || !recPtr)
+		return false;
+	u8* const arena_base = cold ? s_coldBase : SysMemory::GetEERec();
+	u8* const arena_end = cold ? s_coldPtr : recPtr;
+	*base = reinterpret_cast<uptr>(arena_base);
+	*used = static_cast<u32>(arena_end - arena_base);
+	return true;
+}
+
+u32 recEeEncodeChargeWordForTest(u32 word, EeChargeForm form, u32 charge)
+{
+	return eeEncodeChargeWord(word, form, charge);
+}
+
+bool recEeChargeWordHasFormForTest(u32 word, EeChargeForm form)
+{
+	return eeChargeSiteHasForm(word, form);
+}
+#endif
+
+// Charge sites emitted since the last reset, and blocks currently registered.
+u32 recEeGetChargeSiteCount()
+{
+	return s_eeChargeSites;
+}
+
+u32 recEeGetFormChangeSiteCount()
+{
+	return s_eeFormChangeSites;
+}
+
+u32 recEeGetFormChangeBlockCount()
+{
+	return s_eeFormChangeBlocks;
+}
+
+u32 recEeGetLiveBlockCount()
+{
+	return recBlocks.size();
+}
+
+#ifdef PCSX2_RECOMPILER_TESTS
+// Test-only: drive the production block-cycle scaler with a synthetic raw
+// count so a characterization table can pin the seven selector formulas
+// without transcribing them into the test. Returns the charge; hands back the
+// remainder the scaler retains for the next block. Restores s_nBlockCycles.
+u32 recEeScaleBlockCyclesForTest(u32 raw_block_cycles, u32* out_remainder)
+{
+	const u32 saved = s_nBlockCycles;
+	s_nBlockCycles = raw_block_cycles;
+	// The impl, not the counting wrapper: a synthetic raw driven through the
+	// scaler emits nothing, so it is not a charge site.
+	const u32 charge = scaleblockcycles_clear_impl();
+	if (out_remainder)
+		*out_remainder = s_nBlockCycles;
+	s_nBlockCycles = saved;
+	return charge;
+}
+#endif
 
 void _eeFlushAllDirty()
 {
@@ -1196,16 +1806,18 @@ static void emitCondVeneers()
 // cycles are 16-bit scaled.
 static void emitCycleUpdateAndEventCheck()
 {
-	const u32 cycles = scaleblockcycles_clear();
+	const u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 	if (cycles != 0)
 		armAsm->Adds(RECCYCLE, RECCYCLE, cycles);
 	else
 		armAsm->Cmp(RECCYCLE, 0);
+	recEeNoteChargeSite(EeChargeSite::BlockTail);
 	emitDispatcherCondBranch(a64::ge, DispatcherEvent, s_condVeneerEvent);
 }
 
-void SetBranchReg(EEBranchRegMode mode, u32 call_return_pc, int wbreg)
+void SetBranchReg(EEBranchRegMode mode, u32 call_return_pc, int wbreg, u32 jump_pc, u32 jump_rs)
 {
+	recEeIssueChargeExit(0);
 	const Cop2VfCacheScope vfCacheScope; // fork tail: preserve compile-time cache state
 	g_branch = 1;
 
@@ -1335,9 +1947,13 @@ void SetBranchReg(EEBranchRegMode mode, u32 call_return_pc, int wbreg)
 		armEmitJmp(DispatcherReg);
 	}
 
+	// recError's arguments. The target it reports is the one stored to
+	// cpuRegs.pc above.
 	armAsm->Bind(&unaligned);
-	armAsm->Mov(RWARG1, 1);
-	armEmitCall((void*)recError);
+	armAsm->Mov(a64::w1, jump_pc);
+	armAsm->Mov(a64::w2, jump_rs);
+	armAsm->Mov(RWARG1, kRecErrorUnalignedJump);
+	armEmitJmp(RecErrorExit);
 }
 
 // =====================================================================================================
@@ -1457,11 +2073,12 @@ static void SetBranchBackedge()
 	// Cycle update + event check, side-exiting to a local cold stub instead of
 	// DispatcherEvent (the stub owes the spill + pc store first).
 	a64::Label spill;
-	const u32 cycles = scaleblockcycles_clear();
+	const u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 	if (cycles != 0)
 		armAsm->Adds(RECCYCLE, RECCYCLE, cycles);
 	else
 		armAsm->Cmp(RECCYCLE, 0);
+	recEeNoteChargeSite(EeChargeSite::LoopBackedge);
 	armAsm->B(&spill, a64::ge);
 
 	// The resident back-edge. Registered on the block so recClear can repoint
@@ -1499,8 +2116,20 @@ static void SetBranchBackedge()
 #endif
 }
 
+// A fast-forward is about to jump to DispatcherEvent: tell the event test that is the way it is reached (eeFastForwardKind). One
+// byte store through a scratch address register, on a path that costs a whole event test anyway. Clobbers RWSCRATCH and RSCRATCHADDR;
+// every caller has flushed.
+static void emitNoteFastForward(u8 kind)
+{
+	armMoveAddressToReg(RSCRATCHADDR, &eeFastForwardKind);
+	armAsm->Ldrb(RWSCRATCH, a64::MemOperand(RSCRATCHADDR));
+	armAsm->Orr(RWSCRATCH, RWSCRATCH, kind);
+	armAsm->Strb(RWSCRATCH, a64::MemOperand(RSCRATCHADDR));
+}
+
 void SetBranchImm(u32 imm)
 {
+	recEeIssueChargeExit(imm);
 	if (s_loopResident && !s_loopBackedgeEmitted && imm == s_loopTopPc)
 	{
 		SetBranchBackedge();
@@ -1532,11 +2161,13 @@ void SetBranchImm(u32 imm)
 	// the x86 path in iR5900.cpp:iBranchTest under Speedhacks.WaitLoop.
 	if (EmuConfig.Speedhacks.WaitLoop && s_nBlockFF && imm == s_branchTo)
 	{
-		const u32 cycles = scaleblockcycles_clear();
+		const u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 		if (cycles != 0)
 			armAsm->Add(RECCYCLE, RECCYCLE, cycles);
+		recEeNoteChargeSite(EeChargeSite::WaitLoopFastFwd);
 		armAsm->Cmp(RECCYCLE, 0);
 		armAsm->Csel(RECCYCLE, RECCYCLE, a64::xzr, a64::gt);
+		emitNoteFastForward(IopThread::FastForward::WaitLoop); // the flags are dead: DispatcherEvent does not read them
 		armEmitJmp(DispatcherEvent);
 		return;
 	}
@@ -1561,6 +2192,7 @@ void SetBranchImm(u32 imm)
 // return PC. See the call-ret ring comment block above SetBranchReg.
 void SetBranchImmCall(u32 imm, u32 return_pc)
 {
+	recEeIssueChargeExit(imm);
 	// A WaitLoop-FF-shaped block wants the fast-forward path, and a
 	// self-spinning JAL never returns anyway — keep the plain tail.
 	if (EmuConfig.Speedhacks.WaitLoop && s_nBlockFF && imm == s_branchTo)
@@ -1627,9 +2259,13 @@ struct BranchCompileState
 	EEINST* instInfo;
 	Cop2VfCacheState vfCache;
 	bool clampConstsValid; // SL-13: q25/q26 broadcast validity at the fork point
+	R5900::Issue::State issue;
+	bool issueExitCharged;
 
 	void capture()
 	{
+		issue = s_eeIssue;
+		issueExitCharged = s_eeIssueExitCharged;
 		vfCache = cop2VfCacheGetState();
 		clampConstsValid = cop2ClampConstsValid();
 		blockCycles = s_nBlockCycles;
@@ -1643,6 +2279,8 @@ struct BranchCompileState
 
 	void restore() const
 	{
+		s_eeIssue = issue;
+		s_eeIssueExitCharged = issueExitCharged;
 		cop2VfCacheSetState(vfCache);
 		cop2ClampConstsSetValid(clampConstsValid);
 		s_nBlockCycles = blockCycles;
@@ -1794,6 +2432,7 @@ static void recEmitSideExitIslands()
 // WaitLoop FF), which never apply to a continuation side exit in practice.
 static void recEmitSideExitTail(u32 imm)
 {
+	recEeIssueChargeExit(imm);
 	if ((s_loopResident && !s_loopBackedgeEmitted && imm == s_loopTopPc) ||
 		(EmuConfig.Speedhacks.WaitLoop && s_nBlockFF && imm == s_branchTo))
 	{
@@ -1808,7 +2447,8 @@ static void recEmitSideExitTail(u32 imm)
 	iFlushCall(FLUSH_EVERYTHING);
 
 	armAsm->Mov(RWSCRATCH, imm);
-	armAsm->Mov(RWARG2, scaleblockcycles_clear());
+	armAsm->Mov(RWARG2, scaleblockcycles_clear(EeChargeForm::MovzImm16));
+	recEeNoteChargeSite(EeChargeSite::SuperblockExit);
 	armEmitCall(SuperblockExitStub);
 
 	// RET lands here: the linked B (same patch protocol as SetBranchImm).
@@ -1921,6 +2561,16 @@ static bool recSuperblockLivenessBarrier(u32 addr)
 // INTC/DMAC/TIMR fire only at event tests (block boundary, branch==0 there),
 // and AdEL (RaiseAddressError) is a stub. Pinned by ee_rec_traps_tests.cpp
 // delay-slot raiser tests + AluDelaySlotBranchSemanticsSurviveWithoutBracket.
+//
+// Memory ops compiled on the fastmem path drop the bracket too. Under a
+// recompiler neither vtlb_Miss nor _ext_memUnknown raises (they report and
+// return), and nothing else a load or store can reach calls cpuException, so
+// the bracket's store, reload, branch and clear never observe anything. The
+// fastmem backpatch thunk also has no divert to offer: it is generated at
+// fault time and cannot name the block's live guest values
+// (ee_rec_tlb_divert_tests.cpp). Softmem compiles (fastmem off, or a PC that
+// has faulted before) keep the bracket, because the staged TLB-miss divert in
+// those tests rides its epilogue. Pinned by ee_rec_delay_slot_bracket_tests.cpp.
 #ifdef PCSX2_RECOMPILER_TESTS
 
 namespace EERecFallback
@@ -2476,8 +3126,6 @@ namespace EERecFallback
 
 static bool delaySlotNeedsBranchBracket(u32 code, const R5900::OPCODE& op)
 {
-	if (op.flags & (IS_LOAD | IS_STORE | IS_MEMORY))
-		return true; // TLB-miss / MMIO-fallback raisers
 	if (op.flags & IS_BRANCH)
 		return true; // SYSCALL + branch-in-delay-slot interpreter fallback
 	if (!op.recompile)
@@ -2487,6 +3135,13 @@ static bool delaySlotNeedsBranchBracket(u32 code, const R5900::OPCODE& op)
 		return true; // same conservatism for a harness-forced interpreter fallback,
 		             // so the bisect switch cannot itself change exception semantics
 #endif
+	if (op.flags & (IS_LOAD | IS_STORE | IS_MEMORY))
+	{
+		// Same test every memory emitter makes for its own access (pc is the
+		// delay slot's here; it advances after the slot compiles).
+		const bool fastmem = CHECK_FASTMEM && !vtlb_IsFaultingPC(pc);
+		return !fastmem; // softmem keeps the staged TLB-miss divert's seam
+	}
 	const u32 primary = code >> 26;
 	if (primary == 0x00)
 	{
@@ -2518,6 +3173,8 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
 	EEINST* old_inst_info = g_pCurInstInfo;
 
 	cpuRegs.code = memRead32(pc);
+	const bool shift_pair_second = !delayslot && pc == g_eeShiftPairPc;
+	g_eeShiftPairPc = ~0u;
 
 	// EP-2b: default-flush seam — any op that is not a cache-aware
 	// hand-rolled COP2 macro op kills the VF residency cache (dirty
@@ -2635,16 +3292,14 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
 		armAsm->Str(RWSCRATCH, armCpuRegMem(&cpuRegs.branch));
 	}
 
-	// NOP gets cycle counted but no codegen (matching x86 behavior)
-	if (cpuRegs.code == 0)
+	// Every instruction is charged what it adds to its path under the issue
+	// model, NOP (SLL $0, $0, 0) included, as the interpreter charges it. NOP
+	// emits no code.
+	const R5900::OPCODE& opcode = R5900::GetCurrentInstruction();
+	s_nBlockCycles += R5900::Issue::Step(s_eeIssue, delayslot ? pc : pc - 4, cpuRegs.code) * recEeIssueEighths();
+	s_eeIssueExitCharged = false;
+	if (cpuRegs.code != 0)
 	{
-		s_nBlockCycles += 9 * (2 - ((cpuRegs.CP0.n.Config >> 18) & 0x1));
-	}
-	else
-	{
-		const R5900::OPCODE& opcode = R5900::GetCurrentInstruction();
-		s_nBlockCycles += opcode.cycles * (2 - ((cpuRegs.CP0.n.Config >> 18) & 0x1));
-
 		// Guard: branch/jump in a delay slot would cause infinite
 		// compile-time recursion. Use interpreter for the instruction.
 		const bool isBranchInDelaySlot = delayslot && (opcode.flags & IS_BRANCH);
@@ -2654,7 +3309,9 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
 #else
 		constexpr bool forcedInterp = false;
 #endif
-		if (isBranchInDelaySlot || !opcode.recompile || forcedInterp)
+		if (shift_pair_second)
+			; // emitted with the first half
+		else if (isBranchInDelaySlot || !opcode.recompile || forcedInterp)
 		{
 			if ((opcode.flags & IS_BRANCH) && !isBranchInDelaySlot)
 				recBranchCall(opcode.interpret);
@@ -2983,8 +3640,8 @@ static void recClear(u32 addr, u32 size)
 	}
 #endif
 
-	int blockidx = recBlocks.LastIndex(end - 4);
-	if (blockidx == -1)
+	auto position = recBlocks.AtOrBefore(end - 4);
+	if (!position)
 		return;
 
 	// No write scope here: the only code writes below are Remove()'s entry
@@ -3012,10 +3669,10 @@ static void recClear(u32 addr, u32 size)
 	u32 upperextent = 0;
 	u32 ceiling = static_cast<u32>(-1);
 
-	if (BASEBLOCKEX* peb_above = recBlocks[blockidx + 1])
+	if (const BASEBLOCKEX* peb_above = recBlocks[recBlocks.Next(position)])
 		ceiling = peb_above->startpc;
 
-	int toRemoveLast = blockidx;
+	auto toRemoveLast = position;
 
 	// Walk down through blocks overlapping [addr, end). For each, reset
 	// BLOCK->fnptr at the block's actual start (the straddle-from-below
@@ -3027,7 +3684,7 @@ static void recClear(u32 addr, u32 size)
 	// compiled, and yanking it mid-emit corrupts the in-progress block.
 	// Splitting the Remove range around it preserves it. Mirrors x86
 	// recClear (pcsx2/x86/ix86-32/iR5900.cpp:786).
-	while (BASEBLOCKEX* pexblock = recBlocks[blockidx])
+	while (const BASEBLOCKEX* pexblock = recBlocks[position])
 	{
 		const u32 blockstart = pexblock->startpc;
 		const u32 blockend = blockstart + pexblock->size * 4;
@@ -3035,9 +3692,10 @@ static void recClear(u32 addr, u32 size)
 
 		if (pblock == s_pCurBlock)
 		{
-			if (toRemoveLast != blockidx)
-				recBlocks.Remove(blockidx + 1, toRemoveLast);
-			toRemoveLast = --blockidx;
+			if (toRemoveLast != position)
+				recBlocks.Remove(recBlocks.Next(position), toRemoveLast);
+			position = recBlocks.Previous(position);
+			toRemoveLast = position;
 			continue;
 		}
 
@@ -3052,9 +3710,10 @@ static void recClear(u32 addr, u32 size)
 			if (blockstart + s_maxBlockBytes <= addr)
 				break;
 
-			if (toRemoveLast != blockidx)
-				recBlocks.Remove(blockidx + 1, toRemoveLast);
-			toRemoveLast = --blockidx;
+			if (toRemoveLast != position)
+				recBlocks.Remove(recBlocks.Next(position), toRemoveLast);
+			position = recBlocks.Previous(position);
+			toRemoveLast = position;
 			continue;
 		}
 
@@ -3062,11 +3721,11 @@ static void recClear(u32 addr, u32 size)
 		upperextent = std::max(upperextent, blockend);
 		pblock->SetFnptr((uptr)JITCompile);
 
-		--blockidx;
+		position = recBlocks.Previous(position);
 	}
 
-	if (toRemoveLast != blockidx)
-		recBlocks.Remove(blockidx + 1, toRemoveLast);
+	if (toRemoveLast != position)
+		recBlocks.Remove(recBlocks.Next(position), toRemoveLast);
 
 	upperextent = std::min(upperextent, ceiling);
 
@@ -3083,7 +3742,10 @@ static void recClear(u32 addr, u32 size)
 	// walk already covers rather than O(live blocks) on every clear.
 	{
 		const u32 floor = (addr > s_maxBlockBytes) ? (addr - s_maxBlockBytes) : 0;
-		for (int i = std::max(0, recBlocks.LastIndex(floor)); BASEBLOCKEX* peb = recBlocks[i]; i++)
+		auto pos = recBlocks.AtOrBefore(floor);
+		if (!pos)
+			pos = recBlocks.Next({});
+		for (; const BASEBLOCKEX* peb = recBlocks[pos]; pos = recBlocks.Next(pos))
 		{
 			if (peb->startpc >= end)
 				break;
@@ -3161,9 +3823,8 @@ static bool memory_protect_recompiled_code(u32 startpc, u32 size)
 			armAsm->Mov(a64::w0, inpage_ptr);
 			armAsm->Mov(a64::w1, inpage_sz / 4);
 
-			// FX-03a fast compare (mirrors the AetherSX2 leak's hoisted-base
-			// wide-compare shape, module 1030, which strides 8 bytes; we take
-			// it to 16): snapshot the source words into the constant pool,
+			// FX-03a fast compare (a hoisted-base wide compare, 16 bytes a
+			// step): snapshot the source words into the constant pool,
 			// hoist both base addresses once, then Ldp 16-byte pairs through
 			// a single Cmp/Ccmp flag chain with ONE exit branch. ~1.3
 			// insns/word vs ~8 for the per-word fallback below. Post-index
@@ -3262,7 +3923,8 @@ static bool memory_protect_recompiled_code(u32 startpc, u32 size)
 // =====================================================================================================
 
 // Guest RAM the LUT, recRAM and recRAMCopy below were last sized for (Ps2MemSize::ExposedRam):
-// 32 MB, or 128 MB while a Namco System 246/256 arcade game runs (memSetExtraMemMode).
+// 32 MB, or 128 MB with Extended RAM, which every Namco System 246/256 arcade game runs with
+// (memSetExtraMemMode).
 static u32 s_reservedRam = 0;
 
 static void recReserveRAM()
@@ -3270,8 +3932,7 @@ static void recReserveRAM()
 	s_reservedRam = Ps2MemSize::ExposedRam;
 	recLutEntries = (Ps2MemSize::ExposedRam + Ps2MemSize::Rom + Ps2MemSize::Rom1 + Ps2MemSize::Rom2) / 4;
 
-	if (recLutReserve_RAM.size() != recLutEntries)
-		recLutReserve_RAM.resize(recLutEntries);
+	recLutReserve_RAM.Resize(recLutEntries);
 
 	recLutUnmapped.resize(_64kb / 4);
 
@@ -3339,13 +4000,23 @@ static void recReserve()
 		pxFailRel("Failed to allocate R5900 InstCache array.");
 }
 
+// The rebuild's own measured duration, in GetCPUTicks() units. Published to
+// EECycleRate at the end of every reset, because the caller that most wants it
+// (EECycleRate::ApplyEffective) usually does not get it from timing its own
+// Cpu->Reset() call: recResetEE defers when the EE is mid-execute, so the call
+// returns long before the rebuild happens.
+static u64 s_lastResetRawTicks = 0;
+
 static void recResetRaw()
 {
-	Console.WriteLn(Color_Green, "iR5900-ARM64 Recompiler reset.");
+	const u64 reset_t0 = GetCPUTicks();
 
-	// The RAM map changed size since the last reset (an arcade session's 128 MB, or back to 32 MB
-	// after one). Mirrors x86 recResetRaw; everything that points into the old arrays is rebuilt
-	// below.
+	Console.WriteLn(Color_Green, "iR5900-ARM64 Recompiler reset.");
+	EECycleRate::NoteEeReset();
+
+	// The RAM map changed size since the last reset (Extended RAM turned on or off, or an arcade
+	// session started or ended). Mirrors x86 recResetRaw; everything that points into the old
+	// arrays is rebuilt below.
 	if (s_reservedRam != Ps2MemSize::ExposedRam)
 		recReserveRAM();
 
@@ -3409,13 +4080,13 @@ static void recResetRaw()
 
 	const u8* dispEnd = armGetCurrentCodePointer();
 	recPtr = armEndBlock();
+	s_blocksStart = recPtr;
 
 	s_coldPtr = s_coldBase;
 
 	Console.WriteLn(Color_Green, "EE ARM64: Dispatcher generated at %p (%zu bytes)", dispStart, (size_t)(dispEnd - dispStart));
 
-	iopClearRecLUT(recLutReserve_RAM.data(),
-		Ps2MemSize::ExposedRam + Ps2MemSize::Rom + Ps2MemSize::Rom1 + Ps2MemSize::Rom2);
+	recLutReserve_RAM.Reset((uptr)JITCompile);
 
 	BASEBLOCK* unmapped = recLutUnmapped.data();
 
@@ -3425,7 +4096,7 @@ static void recResetRaw()
 	for (int i = 0; i < _64kb / 4; i++)
 		unmapped[i].SetFnptr((uptr)UnmappedRecLUTPage);
 
-	// Map EE RAM: 32 MB, or 128 MB with the extended map
+	// Map EE RAM
 	for (int i = 0; i < static_cast<int>(Ps2MemSize::ExposedRam / _64kb); i++)
 	{
 		u32 mask = (Ps2MemSize::ExposedRam / _64kb) - 1;
@@ -3473,6 +4144,19 @@ static void recResetRaw()
 		memset(s_pInstCache, 0, sizeof(EEINST) * s_nInstCacheSize);
 
 	recBlocks.Reset();
+	s_eeChargeSites = 0;
+	s_eeFormChangeSites = 0;
+	s_eeFormChangeBlocks = 0;
+	s_eeBlockHasFormChange = false;
+	// Both arenas rewind here, so this is the one place a charge record can
+	// dangle. clear() keeps the capacity, since a cache-full reset is followed
+	// by rebuilding the same working set.
+	s_eeChargeRecords.clear();
+	s_eeColdChargeRecords.clear();
+	s_eeChargePending = false;
+#ifdef PCSX2_RECOMPILER_TESTS
+	std::memset(s_eeChargeSiteByEmitter, 0, sizeof(s_eeChargeSiteByEmitter));
+#endif
 	// The code cache is about to be rewound, so every fastmem backpatch record
 	// points at code that no longer exists. vtlb_AddLoadStoreInfo overwrites a
 	// colliding code_address, so a stale record cannot mispatch — but nothing
@@ -3484,10 +4168,244 @@ static void recResetRaw()
 
 	memset(manual_page, 0, sizeof(manual_page));
 	memset(manual_counter, 0, sizeof(manual_counter));
+	// Discard instead of memset, which would keep all 32 MB resident.
 	if (recRAMCopy.data())
-		memset(recRAMCopy.data(), 0, recRAMCopy.size());
+		HostSys::DiscardMemory(recRAMCopy.data(), recRAMCopy.size());
 
 	g_branch = 0;
+
+	s_lastResetRawTicks = GetCPUTicks() - reset_t0;
+	EECycleRate::NoteEeRebuildCost(s_lastResetRawTicks);
+}
+
+u64 recEeGetLastResetTicks()
+{
+	return s_lastResetRawTicks;
+}
+
+// =====================================================================================================
+//  Immediate patching: a cycle-rate transition without a reset
+//
+// The scaled charge is a pure function of the raw block-cycle count and the
+// selector, and the remainder the scaler retains between sites in one block is
+// `& 0x7` for every selector from -3 through +1. So for any governor window
+// whose top is +1 or below, rewriting a site's immediate produces exactly the
+// bytes a fresh compile at the new selector would have emitted
+// (EmittedCodeAfterPatchingMatchesAFreshCompile pins this byte for byte).
+//
+// This avoids recResetRaw()'s block-pointer LUT rewrite and recRAMCopy memset,
+// and the lazy re-JIT of everything the next frame touches.
+// =====================================================================================================
+
+// A pass that has to throw away more than this share of the live blocks is not
+// buying anything. Each invalidated block pays a full recompile on next
+// dispatch, which is what the reset pays anyway, and the reset at least pays it
+// once instead of spread over the next second.
+//
+// The value is a judgement call, not a measured knee. It only keeps a
+// pathological workload from turning a repair into a slow reset.
+static constexpr u32 kEeMaxInvalidatedBlockPercent = 10;
+
+// Scratch, held across passes so a transition does not allocate. One planned
+// write per patchable site, and one entry per block that has to be thrown away.
+namespace
+{
+	struct EePatchWrite
+	{
+		u8* site;
+		u32 word;
+	};
+} // namespace
+
+static std::vector<EePatchWrite> s_eePatchWritesHot;
+static std::vector<EePatchWrite> s_eePatchWritesCold;
+static std::vector<u32> s_eeDoomedBlocks;
+
+// Walk one arena's records and work out what the pass would do, WITHOUT
+// touching a byte of code. Returns nullptr on success, or the reason the whole
+// pass has to be refused.
+//
+// A site whose word no longer holds the instruction it was recorded as is either
+// an ENTRY record whose block was removed (its code is orphaned; see
+// kEeChargeAtBlockEntry) or the recompiler contradicting itself, which only the
+// full reset can answer.
+static const char* recEePlanArena(const std::vector<EeChargeRecord>& table, u8* base, s8 new_selector,
+	std::vector<EePatchWrite>& out, u32* orphaned)
+{
+	out.clear();
+	out.reserve(table.size());
+
+	for (const EeChargeRecord& r : table)
+	{
+		if (r.flags & kEeChargeUnpatchable)
+		{
+			s_eeDoomedBlocks.push_back(r.owner_startpc);
+			continue;
+		}
+
+		u8* const site = base + r.offset;
+		const EeChargeForm form = static_cast<EeChargeForm>(r.form);
+
+		u32 word = 0;
+		std::memcpy(&word, armGetWritableCodePtr(site), sizeof(word));
+		if (!eeChargeSiteHasForm(word, form))
+		{
+			if (r.flags & kEeChargeAtBlockEntry)
+			{
+				// The redirect stub, not a charge. Nothing executes this block
+				// any more, so there is nothing to repair.
+				(*orphaned)++;
+				continue;
+			}
+			return "a recorded charge site no longer holds its charge instruction";
+		}
+
+		// The production scaler at the target selector, so there is no second
+		// copy of the formula to drift.
+		s_nBlockCycles = r.raw;
+		const u32 charge = scaleblockcycles_calculation_for(new_selector);
+		if (!eeChargeFitsForm(charge, form))
+			return "a charge outgrew its encoding form the classifier said it kept";
+
+		const u32 patched = eeEncodeChargeWord(word, form, charge);
+		if (patched != word)
+			out.push_back(EePatchWrite{site, patched});
+	}
+
+	return nullptr;
+}
+
+bool recEeRepatchCycleCharges(s8 new_selector)
+{
+	const u64 t0 = GetCPUTicks();
+	u32 unpatchable_blocks = 0;
+	const auto refuse = [t0, &unpatchable_blocks](const char* why) {
+		EECycleRate::TransitionPath path;
+		path.patched = false;
+		path.reason = why;
+		path.ticks = GetCPUTicks() - t0;
+		path.blocks_unpatchable = unpatchable_blocks;
+		EECycleRate::NoteEePatchPass(path);
+		return false;
+	};
+
+	// Only the CPU thread executes EE recompiled code — Cpu->Execute() is
+	// called from VMManager::Execute() on this thread, MTVU only ever reaches
+	// CpuVU1->Execute, and the GS thread runs no guest code at all. That is
+	// what makes single-PE cache maintenance sufficient below.
+	pxAssertMsg(VMManager::Internal::IsOnCPUThread(),
+		"recEeRepatchCycleCharges rewrites live EE code — CPU thread only.");
+	// And never from inside a compile: the arena-wide write scopes below would
+	// RX-flip an open emit window on their way out, which is the failure
+	// recClear documents having hit on iOS Legacy mode.
+	pxAssertMsg(!armHasBlock(), "recEeRepatchCycleCharges must not run mid-compile.");
+
+	if (Cpu != &recCpu)
+		return refuse("the EE recompiler is not the active provider");
+
+	if (!recPtr)
+		return refuse("the EE recompiler has no code cache yet");
+
+	// The remainder the scaler retains between sites in one block widens to
+	// & 0xF at +2 and & 0x1F at +3, so above a configured +1 the raw a later
+	// site in the same block sees is no longer selector-independent and every
+	// recorded raw is simply wrong for the other selectors in the window.
+	if (EECycleRate::GetConfigured() > 1)
+		return refuse("configured rate above +1 widens the retained remainder");
+
+	// A reset is already queued for the next safe boundary, so repairing the
+	// code it is about to throw away is work for nothing.
+	if (eeRecNeedsReset)
+		return refuse("an EE recompiler reset is already pending");
+
+	s_eeDoomedBlocks.clear();
+	u32 orphaned_sites = 0;
+	const u32 saved_block_cycles = s_nBlockCycles;
+	const char* refused =
+		recEePlanArena(s_eeChargeRecords, SysMemory::GetEERec(), new_selector, s_eePatchWritesHot, &orphaned_sites);
+	if (!refused)
+		refused =
+			recEePlanArena(s_eeColdChargeRecords, s_coldBase, new_selector, s_eePatchWritesCold, &orphaned_sites);
+	s_nBlockCycles = saved_block_cycles;
+	if (refused)
+		return refuse(refused);
+
+	std::sort(s_eeDoomedBlocks.begin(), s_eeDoomedBlocks.end());
+	s_eeDoomedBlocks.erase(std::unique(s_eeDoomedBlocks.begin(), s_eeDoomedBlocks.end()), s_eeDoomedBlocks.end());
+	unpatchable_blocks = static_cast<u32>(s_eeDoomedBlocks.size());
+
+	const u32 live_blocks = recBlocks.size();
+	if (s_eeDoomedBlocks.size() * 100 > static_cast<size_t>(live_blocks) * kEeMaxInvalidatedBlockPercent)
+	{
+		DevCon.WriteLn("EE cycle rate: %zu of %u live blocks cannot be repaired in place, over the %u%% cap — "
+		               "resetting instead of patching",
+			s_eeDoomedBlocks.size(), live_blocks, kEeMaxInvalidatedBlockPercent);
+		return refuse("more unpatchable blocks than the cap allows");
+	}
+
+	// One write scope per arena for the whole pass, not one per word.
+	// armPatchCodeWord opens its own page-granular scope, which suits a handful
+	// of link sites but would be an mprotect pair per word here on iOS Legacy mode.
+	//
+	// Flipping the whole used arena to RW mid-execute is safe, unlike during a
+	// compile: nothing executes EE code between the Begin and the End (this is
+	// the CPU thread, running straight-line C), and live return addresses are
+	// only returned into after the End restores RX.
+	ArmCodePatchFlusher flusher;
+	u32 patched_sites = 0;
+
+	const auto write_arena = [&flusher, &patched_sites](std::vector<EePatchWrite>& writes, u8* base, u8* end) {
+		if (writes.empty())
+			return;
+
+		HostSys::BeginCodeWriteRange(base, static_cast<size_t>(end - base));
+		for (const EePatchWrite& w : writes)
+		{
+			// Aligned 32-bit stores are single-copy atomic on AArch64, so even
+			// the hypothetical concurrent reader never sees a torn word.
+			std::memcpy(armGetWritableCodePtr(w.site), &w.word, sizeof(w.word));
+			flusher.Note(w.site);
+			patched_sites++;
+		}
+		HostSys::EndCodeWriteRange(base, static_cast<size_t>(end - base));
+	};
+
+	write_arena(s_eePatchWritesHot, SysMemory::GetEERec(), recPtr);
+	write_arena(s_eePatchWritesCold, s_coldBase, s_coldPtr);
+	flusher.Finish();
+
+	// What could not be repaired is thrown away one block at a time: reset the
+	// LUT entry so the next dispatch recompiles at the new rate, and stamp the
+	// redirect stub over the entry so a link site still branching straight into
+	// the old code re-dispatches instead. This is what recClear does, minus the
+	// metadata erase.
+	//
+	// After the write scopes, not inside them: Arm64BaseBlocks::Remove-style
+	// patching opens its own scope per site, and nesting one inside an open
+	// range makes iOS Legacy mode RX-flip a window somebody else still holds.
+	u32 invalidated = 0;
+	for (const u32 startpc : s_eeDoomedBlocks)
+	{
+		const auto pos = recBlocks.Index(startpc);
+		const BASEBLOCKEX* b = recBlocks[pos];
+		if (!b || b->startpc != startpc)
+			continue; // the record is stale; its block is already gone
+
+		GETBLOCK(startpc)->SetFnptr((uptr)JITCompile);
+		recBlocks.Invalidate(pos);
+		invalidated++;
+	}
+
+	EECycleRate::TransitionPath path;
+	path.patched = true;
+	path.reason = "patched in place";
+	path.ticks = GetCPUTicks() - t0;
+	path.sites = patched_sites;
+	path.sites_orphaned = orphaned_sites;
+	path.blocks_invalidated = invalidated;
+	path.blocks_unpatchable = unpatchable_blocks;
+	EECycleRate::NoteEePatchPass(path);
+	return true;
 }
 
 static void recShutdown()
@@ -3500,7 +4418,7 @@ static void recShutdown()
 
 	s_eeConstantPool.Destroy();
 	recRAMCopy.deallocate();
-	recLutReserve_RAM.deallocate();
+	recLutReserve_RAM.Free();
 	recLutUnmapped.deallocate();
 
 	safe_free(s_pInstCache);
@@ -3509,8 +4427,37 @@ static void recShutdown()
 	recPtr = nullptr;
 	recPtrEnd = nullptr;
 	s_coldBase = nullptr;
+	s_blocksStart = nullptr;
 	s_coldPtr = nullptr;
 	s_coldPtrEnd = nullptr;
+}
+
+RecCrashReport::RecSlices RecCrashReport::EeSlices()
+{
+	RecSlices slices;
+	slices.blocks_start = reinterpret_cast<uptr>(s_blocksStart);
+	slices.cold_start = reinterpret_cast<uptr>(s_coldBase);
+	// recReserve puts the cold arena's end one slop below the constant pool.
+	slices.pool_start = s_coldPtrEnd ? reinterpret_cast<uptr>(s_coldPtrEnd) + _64kb : 0;
+	return slices;
+}
+
+bool RecCrashReport::FindEeBlock(uptr host_pc, BlockHit* hit)
+{
+	const BASEBLOCKEX* block = recBlocks.FindByHostPc(host_pc);
+	if (!block)
+		return false;
+	hit->guest_pc = block->startpc;
+	hit->guest_words = block->size;
+	hit->host_start = block->fnptr;
+	hit->host_size = block->x86size;
+	return true;
+}
+
+void RecCrashReport::EePinnedRegisters(const u64 host_x[31], u64 gpr[32])
+{
+	for (const EEPinnedGPR& pin : kEEPinTable)
+		gpr[pin.gpr] = host_x[pin.host.GetCode()];
 }
 
 static void recResetEE()
@@ -3529,7 +4476,7 @@ static void recStep()
 {
 }
 
-static void recExitExecution()
+[[noreturn]] static void recExitExecution()
 {
 	fastjmp_jmp(&m_SetJmp_StateCheck, 1);
 }
@@ -3566,6 +4513,18 @@ static void recCancelInstruction()
 	// rec-reachable caller is RaiseAddressError, which just logs.
 }
 
+// Runs generated code from cpuRegs.pc until something calls recExitExecution;
+// fastjmp_set must be armed. DispatcherReg finds a block with an 8-byte load at
+// pc * 2 into the page's table, which reads the right entry only when pc is a
+// multiple of 4. A jump to an unaligned address stops with pc at that address
+// (SetBranchReg), so the entry after it, a Resume, reports the error again.
+static void recEnterRecompiledCode()
+{
+	if (cpuRegs.pc & 3) [[unlikely]]
+		recError(kRecErrorUnalignedEntry, 0, 0);
+	((void (*)())EnterRecompiledCode)();
+}
+
 static void recExecute()
 {
 	if (eeRecNeedsReset)
@@ -3588,7 +4547,7 @@ static void recExecute()
 	if (!fastjmp_set(&m_SetJmp_StateCheck))
 	{
 		eeCpuExecuting = true;
-		((void (*)())EnterRecompiledCode)();
+		recEnterRecompiledCode();
 	}
 
 	eeCpuExecuting = false;
@@ -3615,7 +4574,7 @@ s32 recEeExecuteBlock(s32 cycles, u32 park_pc)
 
 	if (!fastjmp_set(&m_SetJmp_StateCheck))
 	{
-		((void (*)())EnterRecompiledCode)();
+		recEnterRecompiledCode();
 	}
 
 	g_eeHarnessActive = false;
@@ -3762,7 +4721,8 @@ static bool recSkipTimeoutLoop(s32 reg, bool is_timeout_loop)
 	// w9 = reg value (the decrementing counter). Scratches are w9/x10/w8
 	// (reserved — w4-w7 are allocatable and may hold live values in the
 	// surrounding EE block). MUST go through the pin helper: the counter can
-	// be a pinned GPR (UYA idles on $at), and under lazy-dirty the loop's
+	// be a pinned GPR (UYA idles on $at; any pinned register can be the
+	// counter), and under lazy-dirty the loop's
 	// decrements live in the pin while canonical memory is stale — a raw Ldr
 	// here read a stale counter and the pin-aware store below then clobbered
 	// the real one, collapsing UYA's frame pacing (600 frames in 1s).
@@ -3792,8 +4752,15 @@ static bool recSkipTimeoutLoop(s32 reg, bool is_timeout_loop)
 	armAsm->Sxtw(a64::x9, a64::w9);
 	armStoreEERegPtr(a64::x9, &cpuRegs.GPR.r[reg].UD[0]);
 
-	// if reg != 0, event interrupted the loop — go to dispatcher
-	armEmitCbnz(a64::w9, DispatcherEvent);
+	// if reg != 0, event interrupted the loop — go to dispatcher. The jump ended in the event the loop was waiting out, so it is a
+	// fast-forward as far as the event test is concerned; a loop that ran to its end is not (the clock went by its own cost).
+	{
+		a64::Label loop_finished;
+		armAsm->Cbz(a64::w9, &loop_finished);
+		emitNoteFastForward(IopThread::FastForward::TimeoutLoop);
+		armEmitJmp(DispatcherEvent);
+		armAsm->Bind(&loop_finished);
+	}
 
 	// Loop finished — set PC to end of block and dispatch
 	armAsm->Mov(RWSCRATCH, s_nEndBlock);
@@ -3938,7 +4905,10 @@ static void recRecompile(const u32 startpc)
 
 	s_pCurBlock->SetFnptr(block_fnptr);
 	s_nBlockCycles = 0;
+	R5900::Issue::Reset(s_eeIssue);
+	s_eeIssueExitCharged = false;
 	s_nBlockInterlocked = false;
+	s_eeBlockHasFormChange = false; // per-block, so the block counter counts blocks
 
 	// A recompile at a startpc reuses the existing BASEBLOCKEX — drop any
 	// stale SL-1 back-edge registration from the previous compile.
@@ -4445,6 +5415,7 @@ StartRecomp:
 		// Sweep any LDL/LDR fusion residue from an aborted prior compile (the
 		// per-pair gate otherwise guarantees same-block consume).
 		g_eeUnalignedFused = false;
+		g_eeShiftPairPc = ~0u;
 		// SL-03: sweep side-exit residue the same way (recEmitPendingSideExits
 		// drains the list on every completed compile).
 		s_numSideExits = 0;
@@ -4540,9 +5511,8 @@ StartRecomp:
 	// (OverlapWalkIgnoresUnmodifiedNeighbors pins the no-false-positive side).
 	if (HWADDR(pc) <= Ps2MemSize::ExposedRam)
 	{
-		BASEBLOCKEX* oldBlock;
-		int i = recBlocks.LastIndex(HWADDR(pc) - 4);
-		while ((oldBlock = recBlocks[i--]))
+		auto pos = recBlocks.AtOrBefore(HWADDR(pc) - 4);
+		for (; const BASEBLOCKEX* oldBlock = recBlocks[pos]; pos = recBlocks.Previous(pos))
 		{
 			if (oldBlock == s_pCurBlockEx)
 				continue;
@@ -4585,11 +5555,22 @@ StartRecomp:
 	{
 		// Branch taken — flush and dispatch. recBranchCall already accumulated
 		// any pre-call cycles into RECCYCLE and re-derived it after the C
-		// call, so any further scaleblockcycles_clear() result is the
-		// post-call remainder.
+		// call, so what is left is the sub-cycle remainder. The scaler floors
+		// a charge at 1, which here would charge the block a cycle the
+		// interpreter does not, so a remainder under a cycle is not charged.
+		// A block ended by a forced event test (an EE timer read) charges its
+		// cut here; one ended by an interpreter call charged it there.
+		recEeIssueChargeCut(pc);
 		iFlushCall(FLUSH_EVERYTHING);
 
-		emitCycleUpdateAndEventCheck();
+		if (s_nBlockCycles < 8)
+		{
+			s_nBlockCycles = 0;
+			armAsm->Cmp(RECCYCLE, 0);
+			emitDispatcherCondBranch(a64::ge, DispatcherEvent, s_condVeneerEvent);
+		}
+		else
+			emitCycleUpdateAndEventCheck();
 
 		armEmitJmp(DispatcherReg);
 	}
@@ -4614,6 +5595,7 @@ StartRecomp:
 				Console.Error("EE ARM64: Block end mismatch! startpc=0x%08X pc=0x%08X s_nEndBlock=0x%08X", startpc, pc, s_nEndBlock);
 			pxAssert(pc == s_nEndBlock);
 
+			recEeIssueChargeCut(pc);
 			const int numinsts = (pc - startpc) / 4;
 			if (numinsts > 6)
 			{
@@ -4626,9 +5608,10 @@ StartRecomp:
 				armAsm->Mov(RWSCRATCH, pc);
 				armAsm->Str(RWSCRATCH, armCpuRegMem(&cpuRegs.pc));
 
-				u32 cycles = scaleblockcycles_clear();
+				u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 				if (cycles != 0)
 					armAsm->Add(RECCYCLE, RECCYCLE, cycles);
+				recEeNoteChargeSite(EeChargeSite::ShortBlockTail);
 
 				a64::SingleEmissionCheckScope guard(armAsm);
 				u8* patch_site = armGetCurrentCodePointer();

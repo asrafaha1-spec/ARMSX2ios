@@ -6,6 +6,7 @@
 #include "Config.h"
 #include "common/FileSystem.h"
 #include "common/Path.h"
+#include "vuaot/VuAotMvuTrace.h"
 
 
 //------------------------------------------------------------------
@@ -40,6 +41,8 @@ void mVUsetupRange(microVU& mVU, s32 pc, bool isStartPC)
 	}
 
 	const s32 cur_pc = (!isStartPC && mVUrange.start > pc && pc == 0) ? mVU.microMemSize : pc;
+	if (mVU.chunk.recording)
+		mVU.chunk.ranges.push_back({cur_pc, isStartPC});
 
 	if (isStartPC)
 	{
@@ -97,6 +100,23 @@ void mVUsetupRange(microVU& mVU, s32 pc, bool isStartPC)
 
 	if (!doWholeProgCompare)
 		mVUcacheProg(mVU, *mVU.prog.cur);
+}
+
+// Records a word of the program's ranges that mVUcmpProg compares through
+// `kept`, in the program's list sorted by address.
+static void mVUaddKeptBits(microVU& mVU, u32 addr, u32 kept)
+{
+	if (doWholeProgCompare)
+		return;
+	if (mVU.chunk.recording)
+		mVU.chunk.keptBits.push_back({addr, kept});
+	std::vector<microKeptBits>*& words = mVUcurProg.keptBits;
+	if (!words)
+		words = new std::vector<microKeptBits>();
+	const auto it = std::lower_bound(words->begin(), words->end(), addr,
+		[](const microKeptBits& w, u32 a) { return w.addr < a; });
+	if (it == words->end() || it->addr != addr)
+		words->insert(it, {addr, kept});
 }
 
 //------------------------------------------------------------------
@@ -299,10 +319,16 @@ void _mVUflagPass(mV, u32 startPC, u32 sCount, u32 found, std::vector<u32>& v)
 	int aBranchAddr = 0;
 	iPC = startPC / 4;
 	mVUbranch = 0;
+	u32 lastPC = iPC;
 	for (int branch = 0; sCount < 4; sCount += found)
 	{
 		mVUregs.needExactMatch &= 7;
 		incPC(1);
+		// Going on to the next pair went round the end of micro memory.
+		if (iPC < lastPC)
+			mVU.chunk.wrapped = true;
+		lastPC = iPC;
+		mVUmarkRead(mVU);
 		mVUopU(mVU, 3);
 		found |= (mVUregs.needExactMatch & 8) >> 3;
 		mVUregs.needExactMatch &= 7;
@@ -321,6 +347,7 @@ void _mVUflagPass(mV, u32 startPC, u32 sCount, u32 found, std::vector<u32>& v)
 		if (!(curI & _Ibit_))
 		{
 			incPC(-1);
+			mVUmarkRead(mVU);
 			mVUopL(mVU, 3);
 			incPC(1);
 		}
@@ -383,6 +410,7 @@ void mVUsetFlagInfo(mV)
 		mVUregs.needExactMatch = 0;
 
 		incPC(4); // Branch Not Taken
+		mVUchunkNoteFallThrough(mVU, xPC);
 		mVUflagPass(mVU, xPC);
 		incPC(-3);
 
@@ -499,13 +527,16 @@ static void mVUemitSpinFF(mV, const mVUSpinLoop& spin)
 // Saving the pipeline state on the early exit is required so that a
 // cycle-timeout block has one; without it, the block manager would see stale
 // pState on re-entry and create a new variant.
-static void mVUtestCycles(mV, microFlagCycles& mFC)
+//
+// `blockSlot` is the placement slot that holds this block (VU1).
+static void mVUtestCycles(mV, microFlagCycles& mFC, u32 blockSlot)
 {
 	iPC = mVUstartPC;
 
-	if (isVU0 && EmuConfig.Speedhacks.EECycleRate != 0 && (!EmuConfig.Gamefixes.VUSyncHack || EmuConfig.Speedhacks.EECycleRate < 0))
+	const s8 mVUeeCycleRate = EECycleRate::GetEffective();
+	if (isVU0 && mVUeeCycleRate != 0 && (!EmuConfig.Gamefixes.VUSyncHack || mVUeeCycleRate < 0))
 	{
-		switch (std::min(static_cast<int>(EmuConfig.Speedhacks.EECycleRate), static_cast<int>(mVUcycles)))
+		switch (std::min(static_cast<int>(mVUeeCycleRate), static_cast<int>(mVUcycles)))
 		{
 			case -3: mVUcycles *= 2.0f;       break;
 			case -2: mVUcycles *= 1.6666667f; break;
@@ -546,11 +577,16 @@ static void mVUtestCycles(mV, microFlagCycles& mFC)
 		armAsm->Mov(a64::w9, mVUcycles);
 		armAsm->Str(a64::w9, mVUstateMem(offsetof(VURegs, nextBlockCycles)));
 	}
-	armMoveAddressToReg(a64::x0, &mVUpBlock->pState);
+	// The block the break parks is the running placement's own: its entry
+	// stub is what a resume has to go through.
+	if (mVUrootRelative(mVU))
+		mVUemitLoadSlot(mVU, a64::x0, a64::x9, blockSlot);
+	else
+		armMoveAddressToReg(a64::x0, &mVUpBlock->pState);
 	mVUallocMFLAGa(mVU, gprT1, getLastFlagInst(mVUpBlock->pState, mFC.xMac, 1, 0));
 	mVUallocCFLAGa(mVU, gprT2, getLastFlagInst(mVUpBlock->pState, mFC.xClip, 2, 0));
 	armAsm->Mov(gprT3, getFlagReg(getLastFlagInst(mVUpBlock->pState, mFC.xStatus, 0, 0)));
-	armAsm->Mov(a64::w1, xPC);
+	mVUemitPC(mVU, a64::w1, xPC);
 	armEmitJmp(mVU.cycleBreak);
 
 	armAsm->Bind(&skip);
@@ -724,7 +760,7 @@ void doIbit(mV)
 			// compiled for the old one. Read the constant from micro memory at
 			// run time instead of baking it in. Left unclamped, like x86 — the
 			// operand clamp at the use site covers it.
-			armLoadPtr(gprT1, &curI);
+			mVUemitLoadCurI(mVU, gprT1, 0xFFFFFFFFu);
 			armAsm->Str(gprT1, mVUstateMem(offsetof(VURegs, VI) + REG_I * sizeof(REG_VI)));
 		}
 		else
@@ -927,6 +963,7 @@ __fi void mVUinitFirstPass(mV, uptr pState, u8* thisPtr)
 	// The indirection is kept so an alternate code source can repoint hostEntry
 	// at a prepared block without disturbing the code-cache slot tracking.
 	mVUblock.hostEntry = thisPtr;
+	mVUblock.extent = 0; // set by mVUcompile when the block's code is done
 
 	// Create block manager if needed, then add this block. Both conditions are
 	// invariant violations — the caller (mVUcompile) unconditionally proceeds
@@ -1001,15 +1038,344 @@ __ri void eBitWarning(mV)
 
 void mVUdebugPrintBlocks(mV, bool isEndPC) {}
 
+// Hands this block's first-pass decisions to vu-aot: its validator (pcsx2-vurunner
+// --vuaot-ir, vu-aot unit tests) and the tiers that compile the block in
+// microVU's place. Called once per compile, after mVUsetFlags and
+// mVUoptimizePipeState, before the second pass can overwrite IRinfo by
+// compiling a successor. Emits nothing; only built when a hook wants it.
+static void mVUbuildBlockTrace(microVU& mVU, u32 startPC, vuaot::MvuBlockTrace& t)
+{
+	t.vuIndex = mVU.index;
+	t.startPC = startPC;
+	std::memcpy(t.entryState, &mVUpBlock->pState, sizeof(t.entryState));
+	std::memcpy(t.endState, &mVUregs, sizeof(t.endState));
+	t.count = mVUcount;
+	t.cycles = mVUcycles;
+	t.flagHack = mVUsFlagHack ? 1 : 0;
+	t.needFlagFinalize = mVU.needFlagFinalize ? 1 : 0;
+	const auto vf = [](const microVFreg& r) {
+		vuaot::MvuVFRegTrace o;
+		o.reg = r.reg; o.x = r.x; o.y = r.y; o.z = r.z; o.w = r.w;
+		return o;
+	};
+	u32 w = mVUstartPC;
+	for (u32 i = 0; i < mVUcount; i++)
+	{
+		const microOp& o = mVU.prog.IRinfo.info[w / 2];
+		vuaot::MvuOpTrace x;
+		x.pc = (w / 2) * 8;
+		x.stall = o.stall;
+		x.isBadOp = o.isBadOp; x.isEOB = o.isEOB; x.isBdelay = o.isBdelay;
+		x.swapOps = o.swapOps; x.backupVF = o.backupVF;
+		x.doXGKICK = o.doXGKICK; x.doDivFlag = o.doDivFlag; x.XGKICKPC = o.XGKICKPC;
+		x.readQ = o.readQ; x.writeQ = o.writeQ; x.readP = o.readP; x.writeP = o.writeP;
+		x.sFlag = {o.sFlag.doFlag, o.sFlag.doNonSticky, o.sFlag.write, o.sFlag.lastWrite, o.sFlag.read};
+		x.mFlag = {o.mFlag.doFlag, o.mFlag.doNonSticky, o.mFlag.write, o.mFlag.lastWrite, o.mFlag.read};
+		x.cFlag = {o.cFlag.doFlag, o.cFlag.doNonSticky, o.cFlag.write, o.cFlag.lastWrite, o.cFlag.read};
+		x.eBit = o.uOp.eBit; x.iBit = o.uOp.iBit; x.mBit = o.uOp.mBit; x.tBit = o.uOp.tBit; x.dBit = o.uOp.dBit;
+		x.uVFwrite = vf(o.uOp.VF_write); x.uVFread0 = vf(o.uOp.VF_read[0]); x.uVFread1 = vf(o.uOp.VF_read[1]);
+		x.lVFwrite = vf(o.lOp.VF_write); x.lVFread0 = vf(o.lOp.VF_read[0]); x.lVFread1 = vf(o.lOp.VF_read[1]);
+		x.VIwriteReg = o.lOp.VI_write.reg; x.VIwriteUsed = o.lOp.VI_write.used;
+		x.VIread0Reg = o.lOp.VI_read[0].reg; x.VIread0Used = o.lOp.VI_read[0].used;
+		x.VIread1Reg = o.lOp.VI_read[1].reg; x.VIread1Used = o.lOp.VI_read[1].used;
+		x.constJumpValid = o.lOp.constJump.isValid; x.constJumpValue = o.lOp.constJump.regValue;
+		x.branch = o.lOp.branch; x.kickcycles = o.lOp.kickcycles;
+		x.badBranch = o.lOp.badBranch; x.evilBranch = o.lOp.evilBranch; x.isNOP = o.lOp.isNOP;
+		x.isFSSET = o.lOp.isFSSET; x.noWriteVF = o.lOp.noWriteVF; x.backupVI = o.lOp.backupVI;
+		x.memReadIs = o.lOp.memReadIs; x.memReadIt = o.lOp.memReadIt; x.readFlags = o.lOp.readFlags;
+		x.isMemWrite = o.lOp.isMemWrite; x.isKick = o.lOp.isKick;
+		t.ops.push_back(x);
+		w = (w + 2) & mVU.progMemMask;
+	}
+}
+
+// vu-aot region callbacks: microVU's block manager and compile entry, for a
+// region that registers its nodes as microVU blocks and leaves through
+// microVU blocks.
+static microVU& mVUbyIndex(u32 vu) { return vu ? microVU1 : microVU0; }
+
+static void* vuAotSearchBlock(u32 vu, u32 pc, const u8* key)
+{
+	microVU& mVU = mVUbyIndex(vu);
+	pc &= mVU.microMemSize - 8;
+	if (!mVUblocks[pc / 8])
+		return nullptr;
+	alignas(16) microRegInfo k;
+	std::memcpy(&k, key, sizeof(k));
+	return mVUblocks[pc / 8]->search(mVU, &k);
+}
+
+static void* vuAotAddBlock(u32 vu, u32 pc, const u8* key)
+{
+	microVU& mVU = mVUbyIndex(vu);
+	pc &= mVU.microMemSize - 8;
+	alignas(16) microBlock b;
+	std::memset(&b, 0, sizeof(b));
+	std::memcpy(&b.pState, key, sizeof(b.pState));
+	blockCreate(pc / 8);
+	return mVUblocks[pc / 8]->add(mVU, &b);
+}
+
+static void vuAotSetBlockEntry(void* block, void* entry)
+{
+	microBlock* b = static_cast<microBlock*>(block);
+	b->x86ptrStart = static_cast<u8*>(entry);
+	b->extent = 0; // vu-aot's code; its size is not recorded
+	b->hostEntry = entry;
+}
+
+static void* vuAotBlockEntry(void* block) { return static_cast<microBlock*>(block)->hostEntry; }
+
+static void* vuAotFetchBlock(u32 vu, u32 pc, const u8* key)
+{
+	microVU& mVU = mVUbyIndex(vu);
+	alignas(16) microRegInfo k;
+	std::memcpy(&k, key, sizeof(k));
+	return mVUblockFetch(mVU, pc & (mVU.microMemSize - 8), reinterpret_cast<uptr>(&k));
+}
+
+static void vuAotAddRange(u32 vu, u32 startPC, u32 lastPC)
+{
+	microVU& mVU = mVUbyIndex(vu);
+	// mVUcompile's own calls for a block: the start, a wrap past the end of
+	// micro memory, the end after the last pair.
+	mVUsetupRange(mVU, startPC, true);
+	for (u32 pc = startPC; pc != lastPC; pc = (pc + 8) & (mVU.microMemSize - 8))
+	{
+		if (pc + 8 == mVU.microMemSize)
+		{
+			mVUsetupRange(mVU, mVU.microMemSize, false);
+			mVUsetupRange(mVU, 0, true);
+		}
+	}
+	mVUsetupRange(mVU, (lastPC + 8) & (mVU.microMemSize - 8), false);
+}
+
+// normJumpCompile from after its mVUsetupBranch, for a vu-aot region's block:
+// the region has already left microVU's boundary state in place and the
+// target in mVU.branch. Mirrors normJumpCompile's non-evil, non-E-bit path.
+static void vuAotEmitJumpTail(u32 vu, void* block, const u8* endKey)
+{
+	microVU& mVU = mVUbyIndex(vu);
+	microBlock* blk = static_cast<microBlock*>(block);
+	std::memcpy(&blk->pStateEnd, endKey, sizeof(microRegInfo));
+	if (!blk->jumpCache)
+		blk->jumpCache = mVUnewJumpTable(mVU);
+
+	mVUldrField(mVU, RWARG1, &mVU.branch);
+	// The node's block of the placement now running, from its slot.
+	if (mVUrootRelative(mVU))
+	{
+		mVUemitLoadSlot(mVU, RXARG2, a64::x8, mVUchunkBlockSlot(mVU, blk));
+		if (!doJumpCaching)
+			armAsm->Add(RXARG2, RXARG2, offsetof(microBlock, pStateEnd));
+	}
+	else if (doJumpCaching)
+		armMoveAddressToReg(RXARG2, blk);
+	else
+		armMoveAddressToReg(RXARG2, &blk->pStateEnd);
+
+	if (doJumpCaching && !doJumpAsSameProgram)
+	{
+		a64::Label slowPath;
+		armAsm->Str(RWARG1, mVUstateMem(offsetof(VURegs, start_pc)));
+		armAsm->Ldr(a64::x8, a64::MemOperand(RXARG2, offsetof(microBlock, jumpCache)));
+		armAsm->Add(a64::x9, a64::x0, a64::Operand(a64::x0, a64::LSL, 1));
+		armAsm->Add(a64::x8, a64::x8, a64::x9);
+		armAsm->Ldr(a64::x10, a64::MemOperand(a64::x8, offsetof(microJumpCache, prog)));
+		armMoveAddressToReg(a64::x11, &mVU.prog.quick[0].prog);
+		armAsm->Lsl(a64::x12, a64::x0, 1);
+		armAsm->Ldr(a64::x11, a64::MemOperand(a64::x11, a64::x12));
+		armAsm->Cmp(a64::x10, a64::x11);
+		armAsm->B(&slowPath, a64::ne);
+		armAsm->Ldr(a64::x10, a64::MemOperand(a64::x8, offsetof(microJumpCache, hostEntry)));
+		armAsm->Cbz(a64::x10, &slowPath);
+		armAsm->Br(a64::x10);
+		armAsm->Bind(&slowPath);
+	}
+
+	mVUbackupRegs(mVU);
+	if (!mVU.index)
+		armEmitCall((void*)(void (*)())mVUcompileJIT<0>);
+	else
+		armEmitCall((void*)(void (*)())mVUcompileJIT<1>);
+	mVUrestoreRegs(mVU);
+
+	a64::Label validBlock;
+	armAsm->Cbnz(a64::x0, &validBlock);
+	mVUcompileFailedFlagBackup(mVU);
+	armEmitJmp(mVU.exitFunct);
+	armAsm->Bind(&validBlock);
+	armAsm->Br(a64::x0);
+}
+
+// A region node's two placement slots: its block object, then microVU's own
+// code for the block (0 until a bail compiles it).
+static u32 vuAotAddNodeSlots(u32 vu, void* block)
+{
+	microVU& mVU = mVUbyIndex(vu);
+	const u32 n = mVUchunkAddSlot(mVU, static_cast<microBlock*>(block), nullptr, 0, nullptr);
+	mVUchunkAddDataSlot(mVU, mVUslotZero);
+	return n;
+}
+
+static u32 vuAotAddProgramSlot(u32 vu)
+{
+	return mVUchunkAddDataSlot(mVUbyIndex(vu), mVUslotProgram);
+}
+
+// microVU's own code for a block a vu-aot region holds, in the copy of the
+// routine that is running. The block manager keeps the region's entry;
+// mVUcompile finds that block and compiles into it without replacing the
+// entry. The node's second slot caches the code for the next bail.
+static void* vuAotBailTarget(u32 vu, u64* pair, u32 pairOff, void* program)
+{
+	microVU& mVU = mVUbyIndex(vu);
+	if (pair[1])
+		return reinterpret_cast<void*>(pair[1]);
+	microBlock* const blk = reinterpret_cast<microBlock*>(pair[0]);
+	const u32 pc = (((mVU.place & 0x7ff) + pairOff) & 0x7ff) * 8;
+	mVUvuAotOnBail();
+	alignas(16) microRegInfo k;
+	std::memcpy(&k, &blk->pState, sizeof(k));
+	// The region's code can be running under a program that is not
+	// mVU.prog.cur (a jump cache hit enters another program's blocks without
+	// updating it), and mVUcompile files the block, its range and its
+	// successors under mVU.prog.cur.
+	microProgram* const savedCur = mVU.prog.cur;
+	mVU.prog.cur = static_cast<microProgram*>(program);
+	mVUopenCodeCache(mVU);
+	vuaot::g_vuAotShadowCompile = true;
+	void* v = mVUcompile(mVU, pc & (mVU.microMemSize - 8), reinterpret_cast<uptr>(&k));
+	vuaot::g_vuAotShadowCompile = false;
+	pair[1] = reinterpret_cast<u64>(v);
+	mVUcloseCodeCache(mVU);
+	mVU.prog.cur = savedCur;
+	return v;
+}
+
+static vuaot::MvuEmitEnv mVUbuildEmitEnv(microVU& mVU)
+{
+	vuaot::MvuEmitEnv e;
+	const u8* base = reinterpret_cast<const u8*>(&mVU.macFlag[0]);
+	e.vuIndex = mVU.index;
+	e.offDivFlag = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.divFlag) - base);
+	e.offVIbackup = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.VIbackup) - base);
+	e.offVIxgkick = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.VIxgkick) - base);
+	e.offBranch = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.branch) - base);
+	e.offNeonBackup = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.neonBackup[0][0]) - base);
+	e.xgkickFn = reinterpret_cast<const void*>(&mVU_XGKICK_);
+	e.vifTop = &mVU.getVifRegs().top;
+	e.vifItop = &mVU.getVifRegs().itop;
+	e.clampOverflow = CHECK_VU_OVERFLOW(mVU.index);
+	e.clampExtra = CHECK_VU_EXTRA_OVERFLOW(mVU.index);
+	e.clampSign = CHECK_VU_SIGN_OVERFLOW(mVU.index);
+	e.clampExact = CHECK_VU_EXACT(mVU.index);
+	e.softwareFlush = mVUneedsSoftwareFlush(mVU);
+	e.xgkickHack = CHECK_XGKICKHACK;
+	e.ibitHack = EmuConfig.Gamefixes.IbitHack;
+	e.overflowHack = CHECK_VUOVERFLOWHACK;
+	e.addSubHack = CHECK_VUADDSUBHACK;
+	e.flagHack = mVUsFlagHack;
+	e.vuSyncHack = EmuConfig.Gamefixes.VUSyncHack || EmuConfig.Gamefixes.FullVU0SyncHack;
+	e.offCycles = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.cycles) - base);
+	e.cycleBreak = mVU.cycleBreak;
+	e.rootBlock = mVUpBlock;
+	e.rootPC = mVU.compileRoot;
+	e.offPlace = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.place) - base);
+	e.offPlaceSlots = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.placeSlots) - base);
+	e.offBails = static_cast<s32>(reinterpret_cast<const u8*>(&mVU.vuAotBails[0]) - base);
+	e.placeWord = mVUplaceWord(mVU.compileRoot, mVU.chunk.slotBase);
+	e.addNodeSlots = &vuAotAddNodeSlots;
+	e.addProgramSlot = &vuAotAddProgramSlot;
+	e.searchBlock = &vuAotSearchBlock;
+	e.addBlock = &vuAotAddBlock;
+	e.setBlockEntry = &vuAotSetBlockEntry;
+	e.blockEntry = &vuAotBlockEntry;
+	e.fetchBlock = &vuAotFetchBlock;
+	e.addRange = &vuAotAddRange;
+	e.clearLpState = mVU.index ? reinterpret_cast<const void*>(&mVU1clearlpStateJIT) : reinterpret_cast<const void*>(&mVU0clearlpStateJIT);
+	e.endFlagsB = mVU.endProgramFlagsB;
+	e.exitEBit = mVUexitEBit(mVU);
+	e.vpuStat = &VU0.VI[REG_VPU_STAT].UL;
+	e.threadVU1 = THREAD_VU1;
+	e.emitJumpTail = &vuAotEmitJumpTail;
+	e.bailTarget = &vuAotBailTarget;
+	e.vuMemPinned = !mVU.cop2;
+	return e;
+}
+
 //------------------------------------------------------------------
 // Main Compile Function
 //------------------------------------------------------------------
+
+// Marks a compile of VU1 code for the vu-aot live tier, which drops its
+// per-compile analysis state when the outermost one returns. Inert (two
+// branches at compile time, nothing emitted) with the tier off.
+struct mVUvuAotCompileScope
+{
+	microVU& mVU;
+	explicit mVUvuAotCompileScope(microVU& m) : mVU(m) { mVUvuAotCompileBegin(mVU); }
+	~mVUvuAotCompileScope() { mVUvuAotCompileEnd(mVU); }
+};
+
+// Records how far the block's compile moved the code cursor (microBlock::extent).
+// Compile-time only. Skipped when the block manager kept an older block for this
+// state, or vu-aot pointed the block at code of its own.
+static void mVUrecordExtent(microBlock* block, u8* thisPtr, u32 guestPairs)
+{
+	if (block && block->x86ptrStart == thisPtr)
+		block->extent = mVUBlockExtent::Make(static_cast<size_t>(armGetCurrentCodePointer() - thisPtr), guestPairs);
+}
+
+// One mVUcompile on the stack. The outermost one opens a chunk: its start
+// address is the root every block compiled inside it measures from, and its
+// slots are the next free ones.
+struct mVUchunkScope
+{
+	microVU& mVU;
+	mVUchunkScope(microVU& m, u32 startPC)
+		: mVU(m)
+	{
+		if (mVU.compileDepth++ == 0)
+		{
+			mVU.compileRoot = startPC;
+			mVU.chunk.blocks.clear();
+			mVU.chunk.slots.clear();
+			mVU.chunk.slotBase = mVU.placeSlotsUsed;
+			if (mVUrootRelative(mVU))
+				mVUchunkBegin(mVU);
+		}
+	}
+	~mVUchunkScope()
+	{
+		if (--mVU.compileDepth == 0 && mVUrootRelative(mVU))
+		{
+			mVUchunkEnd(mVU);
+		}
+	}
+};
 
 void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 {
 	microFlagCycles mFC;
 	// armAsm is managed by mVUexecute/mVUcompileJIT — must be active here.
 	pxAssert(armAsm);
+	const mVUvuAotCompileScope vuAotScope(mVU);
+	const mVUchunkScope chunkScope(mVU, startPC);
+	// The caller's code runs straight into this block: it is already in the
+	// chunk, so it goes around the entry stub.
+	const bool fallsThrough = std::exchange(mVU.compileFallsThrough, false);
+	// VU1: a chunk compiled before from the same words is installed here
+	// instead of compiled again.
+	if (mVU.compileDepth == 1 && mVUrootRelative(mVU))
+	{
+		if (void* const placed = mVUchunkLookup(mVU, startPC, pState))
+			return placed;
+	}
+	a64::Label body;
+	if (fallsThrough && mVUrootRelative(mVU))
+		armAsm->B(&body);
 	u8* thisPtr = armGetCurrentCodePointer();
 
 	const u32 endCount = (((microRegInfo*)pState)->blockType) ? 1 : (mVU.microMemSize / 8);
@@ -1020,6 +1386,9 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 	mVU.regAlloc->reset(false);
 	mVUclearBranchCondCarry(mVU);
 	mVUinitFirstPass(mVU, pState, thisPtr);
+	// mVUpBlock is IR state, and a nested compile (the not-taken path of a
+	// branch) points it at its own block, so keep this one's.
+	microBlock* const compiledBlock = mVUpBlock;
 	mVUbranch = 0;
 
 	for (int branch = 0; mVUcount < endCount;)
@@ -1027,6 +1396,7 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 		incPC(1);
 		startLoop(mVU);
 		mVUincCycles(mVU, 1);
+		mVUmarkRead(mVU);
 		mVUopU(mVU, 0); // Upper analysis
 		mVUcheckBadOp(mVU);
 
@@ -1082,20 +1452,13 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 			incPC(-1);
 			if (EmuConfig.Gamefixes.IbitHack)
 			{
-				// Ignore IADDI/IADDIU/ISUBU/ILW/ISW/LQ/SQ on the lower slot when
-				// IbitHack is active. Matches x86 microVU_Compile.inl:751-765.
-				const u32 upper = (mVU.code >> 25);
-				if (upper == 0x1 || upper == 0x0 || upper == 0x4 || upper == 0x5
-					|| upper == 0x8 || upper == 0x9
-					|| (upper == 0x40 && (mVU.code & 0x3F) == 0x32))
-				{
-					incPC(1);
-					mVUsetupRange(mVU, xPC, false);
-					if (branch < 2)
-						mVUsetupRange(mVU, xPC + 2, true);
-					incPC(-1);
-				}
+				// The immediates of IADDI/IADDIU/ISUBIU/ILW/ISW/LQ/SQ are read
+				// from micro memory at run time under IbitHack, so only the
+				// word's other bits are compared. The word stays in the range.
+				if (const u32 kept = mVUibitHackKeptBits(mVU.code))
+					mVUaddKeptBits(mVU, xPC, kept);
 			}
+			mVUmarkRead(mVU);
 			mVUopL(mVU, 0);
 			incPC(1);
 		}
@@ -1164,17 +1527,66 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 
 		incPC(1);
 	}
+	const u32 guestPairs = mVUcount;
+	if (startPC + guestPairs * 8 > mVU.microMemSize)
+		mVU.chunk.wrapped = true;
 
 	mVUregs.vi15 = 0;
 	mVUregs.vi15v = 0;
 	mVUsetFlags(mVU, mFC);
 	mVUoptimizePipeState(mVU);
+	// vu-aot: a test or a runner installs its hooks through the vuaot::
+	// globals; otherwise the live tier hands out its region hook while it
+	// builds a routine's tiered body (VU1 only). With neither, nothing below
+	// runs and microVU compiles the block unchanged.
+	vuaot::VuAotRegionHook vuAotRegionHook = vuaot::g_vuAotRegionHook;
+	void* vuAotRegionUser = vuaot::g_vuAotRegionHookUser;
+	vuaot::VuAotBodyHook vuAotBodyHook = vuaot::g_vuAotBodyHook;
+	void* vuAotBodyUser = vuaot::g_vuAotBodyHookUser;
+	if (!vuAotRegionHook && !vuAotBodyHook)
+		mVUvuAotLiveHooks(mVU, vuAotRegionHook, vuAotRegionUser);
+	vuaot::MvuBlockTrace vuAotTrace;
+	// A region's bail target is microVU's own code for the block.
+	const bool vuAotShadow = vuaot::g_vuAotShadowCompile;
+	vuaot::g_vuAotShadowCompile = false;
+#ifdef PCSX2_RECOMPILER_TESTS
+	const bool vuAotTraceWanted = vuaot::g_mvuBlockHook || vuAotRegionHook || vuAotBodyHook;
+#else
+	const bool vuAotTraceWanted = vuAotRegionHook || vuAotBodyHook;
+#endif
+	if (vuAotTraceWanted)
+		mVUbuildBlockTrace(mVU, startPC, vuAotTrace);
+#ifdef PCSX2_RECOMPILER_TESTS
+	if (vuaot::g_mvuBlockHook)
+		vuaot::g_mvuBlockHook(vuAotTrace, vuaot::g_mvuBlockHookUser);
+#endif
+	// vu-aot: a hook may compile a whole region rooted at this block in its
+	// place; microVU then emits nothing for it.
+	if (vuAotRegionHook && !vuAotShadow && vuAotRegionHook(vuAotTrace, mVUbuildEmitEnv(mVU), vuAotRegionUser))
+	{
+		// The region's code starts at thisPtr with the root node's entry stub.
+		// Code that runs straight into the block is already in the placement.
+		if (body.IsLinked())
+			armAsm->BindToOffset(&body, thisPtr + mVUrootStubBytes - armAsmPtr);
+		return thisPtr; // the region's code is vu-aot's: extent stays 0
+	}
+	u32 blockSlot = 0;
+	if (mVUrootRelative(mVU))
+	{
+		mVUemitRootStub(mVU);
+		if (compiledBlock->hostEntry == thisPtr)
+			mVU.chunk.blocks.push_back({compiledBlock, thisPtr, startPC, armGetCurrentCodePointer()});
+		else
+			mVU.chunk.unstorable = true; // the block keeps an entry that is not this code
+		blockSlot = mVUchunkAddSlot(mVU, compiledBlock, nullptr, 0, nullptr);
+		armAsm->Bind(&body);
+	}
 	{
 		const mVUSpinLoop spin = mVUdetectSpinLoop(mVU, startPC);
 		if (spin.found)
 			mVUemitSpinFF(mVU, spin);
 	}
-	mVUtestCycles(mVU, mFC);
+	mVUtestCycles(mVU, mFC, blockSlot);
 
 	// === Second Pass (Codegen) ===
 	iPC = mVUstartPC;
@@ -1183,11 +1595,24 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 	u32 x = 0;
 
 	mVUemitClampConsts(mVU);
-	mvuPreloadRegisters(mVU, endCount);
+	// vu-aot: a hook may emit this block's whole body from vu-aot's IR;
+	// microVU then emits only its framing below.
+	const bool vuAotBody = vuAotBodyHook && !vuAotShadow &&
+		vuAotBodyHook(vuAotTrace, mVUbuildEmitEnv(mVU), vuAotBodyUser);
+	if (!vuAotBody)
+		mvuPreloadRegisters(mVU, endCount);
 
 	for (; x < endCount; x++)
 	{
 		if (mVUinfo.isEOB) { x = 0xffff; }
+
+		if (vuAotBody)
+		{
+			// The body is already emitted; keep the walk's PC in step with
+			// mVUexecuteInstruction, which leaves iPC on the upper word.
+			incPC(1);
+			goto vuAotAfterBody;
+		}
 
 		// M-bit: signal the EE-visible M-flag so VU0 micro-mode can break/sync
 		// to the EE (VU0.cpp gates the M-bit Break on VURegs.flags & MFLAGSET).
@@ -1253,6 +1678,7 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 		}
 #endif
 
+	vuAotAfterBody:
 		// T/D/M-bit per-instruction handling (excluding branch delay slots;
 		// those are handled after the branch itself emits). Mirrors x86
 		// microVU_Compile.inl:901-923.
@@ -1303,7 +1729,7 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 			}
 		}
 
-		if (mVUinfo.doXGKICK)
+		if (mVUinfo.doXGKICK && !vuAotBody)
 			mVU_XGKICK_DELAY(mVU);
 
 		if (isEvilBlock)
@@ -1362,6 +1788,7 @@ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
 	mVUendProgram(mVU, &mFC, 1);
 
 perf_and_return:
+	mVUrecordExtent(compiledBlock, thisPtr, guestPairs);
 	// Register the program-entry compile only, not every continuation block
 	// compiled at a mid-program PC (start_pc stays the program entry for
 	// branch-target sub-blocks; it's only re-pointed on the dispatch/indirect-

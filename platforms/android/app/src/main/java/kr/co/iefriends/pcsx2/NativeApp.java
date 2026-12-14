@@ -10,8 +10,6 @@ import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
-import android.system.Os;
-import android.system.OsConstants;
 import android.view.InputDevice;
 import android.view.Surface;
 
@@ -23,32 +21,19 @@ import java.io.File;
 import java.lang.ref.WeakReference;
 
 public class NativeApp {
+	// One core for every kernel page size: the core reads the page size when it loads.
 	static {
-		String libraryName = selectNativeLibraryName();
 		try {
-			System.loadLibrary(libraryName);
+			System.loadLibrary("emucore");
 			hasNoNativeBinary = false;
-			System.out.println("PCSX2_LOAD " + libraryName + " pageSize=" + getRuntimePageSize());
+			System.out.println("PCSX2_LOAD emucore");
 		} catch (UnsatisfiedLinkError e) {
 			hasNoNativeBinary = true;
-			System.err.println("PCSX2_LOAD_FAILED " + libraryName + ": " + e.getMessage());
+			System.err.println("PCSX2_LOAD_FAILED emucore: " + e.getMessage());
 		}
 	}
 
 	public static boolean hasNoNativeBinary;
-
-	private static long getRuntimePageSize() {
-		try {
-			long pageSize = Os.sysconf(OsConstants._SC_PAGESIZE);
-			return pageSize > 0 ? pageSize : 4096;
-		} catch (Throwable ignored) {
-			return 4096;
-		}
-	}
-
-	private static String selectNativeLibraryName() {
-		return getRuntimePageSize() >= 16384 ? "emucore_16k" : "emucore_4k";
-	}
 
 
 	protected static WeakReference<Context> mContext;
@@ -123,6 +108,50 @@ public class NativeApp {
 	/** PNG screenshot into the snapshots folder. No-op with no VM. */
 	public static native void saveScreenshot(String pngPath);
 
+	/**
+	 * GS dump with the output location chosen by the caller, for the problem report. Queues a dump
+	 * of the next [frames] frames whose bundle will be "[basePath].gs.zip" (anything after a
+	 * trailing .gs.zip/.gs/.png on [basePath] is dropped). The zip appears whole once the dump has
+	 * closed, so the caller polls for it. Needs a running VM that draws frames: a paused game never
+	 * opens the dump, so resume it and wait. Blocks until the GS thread has taken the request; not
+	 * for the UI thread. False if there is no VM or a snapshot is already pending.
+	 */
+	public static native boolean captureGsDumpTo(String basePath, int frames);
+
+	/**
+	 * Where the dump queued by captureGsDumpTo has got to, as {phase, vsyncsToOpen, vsyncsToRecorded}
+	 * (null if the array could not be allocated). Phase: 0 idle, 1 queued, 2 recording, 3 packing
+	 * (every frame is recorded, the zip is still being built), 4 done. The vsync counts are GS
+	 * vsyncs since the request, 0 until known. Cheap and safe from any thread.
+	 */
+	public static native long[] getGsDumpStatus();
+
+	/**
+	 * Writes a save state to [path] and nowhere else: it never touches the numbered slots, the
+	 * autosave or their backups. Refused (false) while the memory card is busy, with no game CRC
+	 * or with no VM. Blocks until the file is complete; not for the UI thread.
+	 */
+	public static native boolean saveStateToPath(String path);
+
+	/**
+	 * The GS driver report (the same JSON that sits beside a GS dump) written to [jsonPath]. Works
+	 * with no game running; the renderer sections are then empty. Blocks; not for the UI thread.
+	 */
+	public static native boolean writeSystemReport(String jsonPath);
+
+	/** What the last Vulkan load was asked for and what it got, as JSON. Works with no game. */
+	public static native String getCustomDriverStatus();
+
+	/** fps, speed, thread usage and frame times as JSON. {"valid":false} with no VM. */
+	public static native String getPerfSnapshot();
+
+	/**
+	 * Live clock state as JSON: per-core current/rated/policy kHz and governor, GPU current and
+	 * maximum clock with its governor, and the thermal zones. Works with no game running, and
+	 * unlike the perf snapshot the policy fields do not depend on load. File reads only.
+	 */
+	public static native String getPowerSnapshot();
+
 	// ADPF (PerformanceHintManager): hint the OS to clock the EE/GS threads' cores up toward
 	// the frame deadline instead of the DVFS governor under-clocking emulation. Applies live;
 	// no-op below API 33. Persisted app-side (pref "ui.adpf") and re-applied at startup.
@@ -145,6 +174,11 @@ public class NativeApp {
 	 * is running — settings still take effect on the next runVMThread
 	 * because they were pushed to the persistent base settings layer.
 	 *
+	 * With a VM running this queues the apply on the emulator's CPU thread and
+	 * returns without waiting for it: a renderer-init setting can hold that thread
+	 * for seconds. Native calls made after it that also go through the CPU thread
+	 * (live GS pokes, OSD flags, pause and resume) run after the apply.
+	 *
 	 * Some settings need a VM restart (recompiler enables, EE cycle rate);
 	 * the UI layer should flag those.
 	 */
@@ -154,15 +188,11 @@ public class NativeApp {
 	 *  Save Log export. Used by the Joy-Con input diagnostic; no-ops if the console isn't open. */
 	public static native void emulog(String msg);
 
-	/**
-	 * Live GS-only reconfigure for a running VM. Reloads the whole EmuCore/GS
-	 * section from the base settings layer and pushes it to the GS thread via
-	 * MTGS::ApplySettings WITHOUT the heavier VMManager::ApplySettings (no
-	 * CPU/JIT rebuild). Call after pushing EmuCore/GS keys via setSetting() so
-	 * renderer / hardware-fix / upscaling-fix changes apply mid-game. No-op
-	 * when the GS is closed — the keys still take effect on next launch.
-	 */
-	public static native boolean applyGSSettingsLive();
+	/** True while the core has logs/emulog.txt open for writing. It opens the file when the app
+	 *  starts and again at the boot of each game after the first, and closes it when a game ends.
+	 *  A caller that wants to move the file must wait until this is false. */
+	public static native boolean isEmulogOpen();
+
 	public static native int reloadPatches();
 	public static native boolean reloadTextureReplacements();
 
@@ -244,6 +274,22 @@ public class NativeApp {
 	/** Pick a subtype for whatever device is in {@code port}; devices without subtypes ignore it. */
 	public static native void usbSetDeviceSubtype(int port, int subtype);
 
+	// ---- Microphone (Audio settings) -------------------------------------------
+
+	/** The phone's microphones as one {@code "<Android device id>\t<name>"} per line, where the name is
+	 *  what the settings store. Android lists input devices to Java only and re-ids a device on every
+	 *  plug-in, so this goes again before each game starts and whenever one comes or goes. */
+	public static native void setMicDevices(String list);
+
+	/** Start the microphone test: opens the capture a game gets (the Oboe source device) for {@code device}. */
+	public static native boolean micTestStart(String device);
+
+	/** How loud what arrived since the last call was, 0 to 1 over -60 to 0 dBFS; -1 with no test running. */
+	public static native float micTestLevel();
+
+	/** Stop the microphone test and release the capture. */
+	public static native void micTestStop();
+
 	/** Aim, as a fraction (0..1) of the screen area the game surface covers. Native scales it
 	 *  to the surface buffer, which can have fewer pixels than the screen. */
 	public static native void usbLightgunAim(float x, float y);
@@ -251,7 +297,6 @@ public class NativeApp {
 	/** Press/release one GUNCON_* binding on a port. */
 	public static native void usbLightgunButton(int port, int bind, boolean pressed);
 
-	// ---- Namco System 246/256 arcade games (.acgame) ----------------------------
 	/** Cabinet controls, from the core's JVS_MODE (pcsx2/DEV9/ACJV.h). */
 	public static final int ARCADE_MODE_GENERIC = 0;
 	public static final int ARCADE_MODE_LIGHTGUN = 1;
@@ -272,10 +317,20 @@ public class NativeApp {
 	/** Why the last runVMThread could not boot, or "" when it did. */
 	public static native String getLastBootError();
 
+	/** The core's VMBootResult for the last runVMThread that could not boot, BOOT_RESULT_SUCCESS when it did. */
+	public static native int getLastBootResult();
+
+	// VMBootResult values (pcsx2/VMManager.h); native-lib.cpp asserts they match.
+	public static final int BOOT_RESULT_SUCCESS = 0;
+	public static final int BOOT_RESULT_FAILURE = 1;
+	/** No BIOS is set up, or the one that was is gone, and the BIOS folder has no other. */
+	public static final int BOOT_RESULT_BIOS_NOT_FOUND = 3;
+	/** The BIOS file is there but could not be read, or is not a PS2 BIOS. */
+	public static final int BOOT_RESULT_BIOS_NOT_USABLE = 4;
+
 	/** The cabinet controls (ARCADE_MODE_*) the core gives a game ID such as NM00004. */
 	public static native int arcadeModeForGameId(String gameId);
 
-	/** Whether the running game is an arcade one. */
 	public static native boolean isArcadeSession();
 
 	/** A coin in player 1's (0) or player 2's (1) slot. */
@@ -287,7 +342,6 @@ public class NativeApp {
 	/** Flips the board's Test switch (the game's test menu). */
 	public static native void arcadeToggleTest();
 
-	/** Whether the Test switch is on. */
 	public static native boolean arcadeTestModeOn();
 
 	/** Whether a BIOS file is an arcade board's (COH-H). */
@@ -484,8 +538,50 @@ public class NativeApp {
 	/** Drop anything staged by {@link #gameIniBeginStage(String)}. */
 	public static native void gameIniClearStage();
 	/** Re-read the running game's INI into the core's game layer after rewriting it, so the
-	 *  commit that follows applies what the file says now. Applies nothing itself. */
+	 *  commit that follows applies what the file says now. Applies nothing itself. Queued on the
+	 *  CPU thread like {@link #commitSettings()}, ahead of that commit. */
 	public static native void reloadGameSettingsLayer();
+
+	/** What auto-tune changed for a game, one readable line each, then the steps it tried without
+	 *  benefit. Empty when it changed nothing. [serial] names the game: the running one, else the
+	 *  one settings file on disk for that serial (blank = the running game). */
+	public static native String[] autoTuneDescribe(String serial);
+	/** Puts back what auto-tune changed in the game's settings file and forgets what it learned
+	 *  (applied on the CPU thread when the game is running). Returns null when the game has no
+	 *  file, else {hadRecord "1"/"0"} followed by kind, section, key, value for each key the record
+	 *  named. Kind "restored": put back, the value is what the file holds again (null: the key was
+	 *  deleted). Kind "absent" or "changed": left alone because the key is not in the file or the
+	 *  file holds another value, the value is what auto-tune wrote. The app must do the same to
+	 *  its own copy of the game's settings (AutoTuneStore.applyReset). */
+	public static native String[] autoTuneReset(String serial);
+
+	/** Called from native (the CPU thread) after auto-tune moved one setting into the game's
+	 *  settings file. [serial] is the running disc's serial, empty for homebrew. The app keeps its
+	 *  own copy of per-game settings and regenerates the file from it, so the value is written into
+	 *  that copy (AutoTuneStore.onCommitted). Nothing may escape: native makes no exception check
+	 *  beyond clearing one. */
+	public static void onAutoTuneCommitted(String serial, String section, String key, String value) {
+		try {
+			com.armsx2.config.AutoTuneStore.INSTANCE.onCommitted(serial, section, key, value);
+		} catch (Throwable t) {
+			android.util.Log.e("ARMSX2", "onAutoTuneCommitted failed: " + section + "/" + key, t);
+		}
+	}
+	/** The output surface as auto-tune has to see it, pushed from EmulationSurface.applyOutputScale:
+	 *  [hwScaler] is the "Display Resolution (HW scaler)" in effect, an auto-tune trial included (0 = Screen,
+	 *  N = the short side is held to 448 * N), and [baseShortSide] the surface's short side in pixels before
+	 *  the setting shrinks it. */
+	public static native void setOutputScaleState(int hwScaler, int baseShortSide);
+	/** Called from native (the CPU thread) when auto-tune tries a display scale: [value] >= 0 is put in
+	 *  effect in place of the saved setting, -1 hands the surface back to it (AutoTuneStore.onDisplayScale).
+	 *  Nothing may escape: native makes no exception check beyond clearing one. */
+	public static void onAutoTuneDisplayScale(int value) {
+		try {
+			com.armsx2.config.AutoTuneStore.INSTANCE.onDisplayScale(value);
+		} catch (Throwable t) {
+			android.util.Log.e("ARMSX2", "onAutoTuneDisplayScale failed: " + value, t);
+		}
+	}
 	/** What the game database sets for a serial: one line per setting a per-game key can claim,
 	 *  "name TAB value TAB flags TAB section/key|section/key". See GameDbOverrides. */
 	public static native String getGameDbEntries(String serial);
@@ -553,7 +649,45 @@ public class NativeApp {
 	 *  back to the last-used gamepad when the port isn't claimed yet (single-player,
 	 *  or before first input) — solo play is unchanged. No-op with no vibrator. */
 	public static void onPadRumble(int pad, int largeMotor, int smallMotor) {
+		// Remote play: player 2 is on a friend's device, so player 2's rumble goes there and not to
+		// a controller here, whatever this device's vibration setting (the friend's applies there).
+		if (pad == 1 && sRemotePlayer2) {
+			sRemotePlayer2Rumble = (Math.max(0, Math.min(255, largeMotor)) << 8) | Math.max(0, Math.min(255, smallMotor));
+			return;
+		}
 		if (!sRumbleEnabled) return;
+		// Native calls this with no exception check (Native::onPadRumble), so nothing may escape:
+		// a throw would leave the IOP thread with a pending exception, which aborts the app at
+		// its next JNI call.
+		try {
+			rumblePlayer(pad, largeMotor, smallMotor);
+		} catch (Throwable ignored) {
+		}
+	}
+
+	// Remote play, host: set while a friend plays as player 2 over a stream (RemotePlayHost), and that
+	// player's motors as the game last set them, (large << 8) | small, read every 30 ms and sent on.
+	public static volatile boolean sRemotePlayer2 = false;
+	public static volatile int sRemotePlayer2Rumble = 0;
+
+	/** Remote play, viewer: runs this device's motors as the host's game asks, on the controller in use
+	 *  ([deviceId], -1 for none yet) or else the handheld's own motor, with this device's vibration
+	 *  settings. 0, 0 stops them. Main thread. */
+	public static void playRemoteRumble(int deviceId, int largeMotor, int smallMotor) {
+		if (!sRumbleEnabled && (largeMotor > 0 || smallMotor > 0)) return;
+		try {
+			float low = Math.max(0f, Math.min(1f, largeMotor / 255f));
+			float high = Math.max(0f, Math.min(1f, smallMotor / 255f));
+			vibrateDevice(deviceId >= 0 ? deviceId : sRumbleDeviceId, low, high, RUMBLE_MS, true);
+		} catch (Throwable ignored) {
+		}
+	}
+
+	private static void rumblePlayer(int pad, int largeMotor, int smallMotor) {
+		float low = Math.max(0f, Math.min(1f, largeMotor / 255f));   // low-frequency / large
+		float high = Math.max(0f, Math.min(1f, smallMotor / 255f));  // high-frequency / small
+		// A DualShock 3 under the USB takeover has no Android input device, so it is found by port.
+		if (com.armsx2.input.UsbRumble.INSTANCE.rumbleDualShock3(pad, usbMotorLevel(low), usbMotorLevel(high))) return;
 		int devId = com.armsx2.input.PadRouter.INSTANCE.deviceIdForPort(pad);
 		// Nothing has claimed this slot yet: deal out the pads nobody has spoken for, rather
 		// than guessing. "The pad you last touched" names the SAME controller for every port,
@@ -568,9 +702,18 @@ public class NativeApp {
 		// A player with no controller and no touch controls has nothing to buzz.
 		final int touchPad = com.armsx2.ui.touch.TouchControls.playerPort;
 		if (devId < 0 && pad != touchPad) return;
-		float low = Math.max(0f, Math.min(1f, largeMotor / 255f));   // low-frequency / large
-		float high = Math.max(0f, Math.min(1f, smallMotor / 255f));  // high-frequency / small
-		vibrateDevice(devId, low, high, RUMBLE_MS, pad == touchPad);
+		vibratePlayer(pad, devId, low, high, RUMBLE_MS, pad == touchPad);
+	}
+
+	/** [devId] and every other controller playing as [port] (PadRouter.otherDevicesForPort): a
+	 *  handheld's own controls and a pad for the TV can both be player 1, and both should feel
+	 *  it. Each goes where its own rumble setting says. The handheld's own motor, which several
+	 *  of them can fall back to, is driven once. */
+	private static void vibratePlayer(int port, int devId, float low, float high, int ms, boolean allowSystemFallback) {
+		boolean handheld = vibrateDevice(devId, low, high, ms, allowSystemFallback);
+		for (int other : com.armsx2.input.PadRouter.INSTANCE.otherDevicesForPort(port, devId)) {
+			handheld |= vibrateDevice(other, low, high, ms, allowSystemFallback && !handheld);
+		}
 	}
 
 	// ---- Achievement / notification sound playback ----
@@ -630,8 +773,9 @@ public class NativeApp {
 	/** Drive [devId]'s vibrator(s) with the PS2 large/high motor intensities for [ms].
 	 *  When the controller exposes no usable vibrator and [allowSystemFallback] is set,
 	 *  drive the device's own haptic motor instead (issue #241 — handhelds like the
-	 *  Odin 3 whose built-in gamepad has no rumble actuator, only system haptics). */
-	private static void vibrateDevice(int devId, float low, float high, int ms, boolean allowSystemFallback) {
+	 *  Odin 3 whose built-in gamepad has no rumble actuator, only system haptics).
+	 *  @return true when it drove the device's own haptic motor. */
+	private static boolean vibrateDevice(int devId, float low, float high, int ms, boolean allowSystemFallback) {
 		try {
 			InputDevice dev = (devId >= 0) ? InputDevice.getDevice(devId) : null;
 
@@ -642,7 +786,7 @@ public class NativeApp {
 			// player's rumble somewhere else" has to be sayable by hand.
 			com.armsx2.input.PadRouter.RumbleMode mode =
 				com.armsx2.input.PadRouter.INSTANCE.rumbleModeForDevice(devId);
-			if (mode == com.armsx2.input.PadRouter.RumbleMode.OFF) return;
+			if (mode == com.armsx2.input.PadRouter.RumbleMode.OFF) return false;
 			boolean forceDevice = mode == com.armsx2.input.PadRouter.RumbleMode.DEVICE;
 
 			// Single combined motor can't reproduce both PS2 actuators, so blend
@@ -660,12 +804,7 @@ public class NativeApp {
 				// controller, the motors the input API offers for it are fiction; this is the
 				// hardware itself, and it carries BOTH motors independently.
 				com.armsx2.input.UsbRumble.Pad usb = com.armsx2.input.UsbRumble.INSTANCE.padFor(dev);
-				if (usb != null) {
-					float scale = (Float.isFinite(sHapticScale) && sHapticScale >= 0f) ? sHapticScale : 1f;
-					int l = Math.round(Math.min(1f, low * scale) * 255f);
-					int h = Math.round(Math.min(1f, high * scale) * 255f);
-					if (usb.rumble(Math.max(0, l), Math.max(0, h))) return;
-				}
+				if (usb != null && usb.rumble(usbMotorLevel(low), usbMotorLevel(high))) return false;
 				drove = driveMotors(motorsOf(dev), low, high, combined, ms);
 			}
 
@@ -682,10 +821,11 @@ public class NativeApp {
 			// object and buzzing it is exactly right.
 			if (!drove && allowSystemFallback
 				&& (forceDevice || sRumbleFallbackExternal || !isExternalPad(dev))) {
-				rumbleOne(systemVibrator(), combined, ms);
+				return rumbleOne(systemVibrator(), combined, ms);
 			}
 		} catch (Throwable ignored) {
 		}
+		return false;
 	}
 
 	/**
@@ -740,6 +880,12 @@ public class NativeApp {
 	 *  "Vibration Strength" slider tames or boosts all of it. Set from Kotlin
 	 *  (ControllerMappings.setHapticIntensity) live and at app start. */
 	public static volatile float sHapticScale = 1.0f;
+
+	/** A motor level 0..1 scaled by [sHapticScale], as the 0..255 a pad driven over USB takes. */
+	private static int usbMotorLevel(float level) {
+		float scale = (Float.isFinite(sHapticScale) && sHapticScale >= 0f) ? sHapticScale : 1f;
+		return Math.max(0, Math.round(Math.min(1f, level * scale) * 255f));
+	}
 
 	/** Opt back in to buzzing THIS device when an external controller exposes no motor.
 	 *  Default false, which is the #433 behaviour: a phone in a pocket must not buzz for a
@@ -853,13 +999,16 @@ public class NativeApp {
 		if (devId < 0) devId = nthGamepadDeviceId(port);
 		// devId may stay -1 (touch-only / Odin built-in with no rumble); vibrateDevice
 		// then falls back to the device's own haptic so the test still buzzes (issue #241).
-		vibrateDevice(devId, 0.9f, 0.9f, 500, true);
+		vibratePlayer(port, devId, 0.9f, 0.9f, 500, true);
 	}
 
 	/** One-line report of [port]'s controller and whether Android exposes any vibrator
 	 *  for it (new VibratorManager + legacy API). Lets the Pad tab tell the user whether
 	 *  a missing rumble is a routing issue or the pad just isn't drivable by Android. */
 	public static String rumbleStatusForPort(int port) {
+		if (com.armsx2.input.UsbRumble.INSTANCE.drivesDualShock3(port)) {
+			return "Player " + (port + 1) + ": DualShock 3 (USB). Rumble OK (driven directly over USB, 2 motors)";
+		}
 		int devId = com.armsx2.input.PadRouter.INSTANCE.deviceIdForPort(port);
 		boolean mapped = devId >= 0;
 		if (devId < 0) devId = com.armsx2.input.PadRouter.INSTANCE.fallbackDeviceIdForPort(port);
@@ -901,10 +1050,6 @@ public class NativeApp {
 	 *  display swap, so emulation keeps running at 100% speed while the
 	 *  on-screen FPS is limited. Applies live. */
 	public static native void setFpsCap(int fps);
-	/** Per-region emulated PS2 vsync rate (NTSC / PAL Hz), applied live without a
-	 *  restart — recomputes the vsync pacer + target speed. Parks the VM briefly
-	 *  (keeps audio alive), so call it off the UI thread (via LiveGsApplyQueue). */
-	public static native void applyFramerateLive(float ntsc, float pal);
 	/** Frame skip: present 1 frame, skip the next N (0 = off). Display-only
 	 *  throttle; applies live. */
 	public static native void setFrameSkip(int skip);
@@ -914,6 +1059,11 @@ public class NativeApp {
 
 	/** Top-align the render in a LANDSCAPE window (foldables / clamshell controllers). */
 	public static native void setLandscapeRenderTop(boolean top);
+
+	/** Side-by-side VR for phone headsets: the game drawn once in each half of the screen.
+	 *  [sizePercent] 30..100 of each half, [distancePercent] and [heightPercent] -100..100 of the
+	 *  room left around the pictures. Applies live. */
+	public static native void setSideBySideVR(boolean enabled, int sizePercent, int distancePercent, int heightPercent);
 
 	/** Pixels to keep clear at the top of a PORTRAIT render for a punch-hole/notch camera. Taken
 	 *  from the window's display cutout; 0 on devices without one. Only affects portrait
@@ -942,13 +1092,28 @@ public class NativeApp {
 	 *  instead of OpenGL. The decision needs the driver-bug database (keyed on a parsed driver
 	 *  revision), which lives natively, so the app supplies the strings rather than the verdict. */
 	public static native void setAutoRendererGpuStrings(String vendor, String renderer, String version);
+	/** The first instruction set extension this build was compiled for that the CPU lacks
+	 *  ("the dot product instructions", ...), or null if it has them all. Callable before the core
+	 *  is initialized; the app must not start the core when it is non-null. */
+	public static native String missingCpuFeature();
 	/** Whether the driver list offers malisx2 for this device's GPU (CustomDriver.offersMaliSX2).
 	 *  Pushed once at startup. The core pairs it with the driver the open Vulkan device is on and
 	 *  posts the "get malisx2" OSD notice at game start when that driver is not malisx2. */
 	public static native void setMaliSX2Offered(boolean offered);
+	/** How the app names the installed malisx2 pack (CustomDriver.maliSX2Label), or "" when none is
+	 *  installed. Pushed with the per-game driver pick before each boot. The core's malisx2 notice
+	 *  says "installed but not selected" instead of "get it" when this is not empty. */
+	public static native void setMaliSX2InstalledPack(String name);
 	/** Affinity Control Mode: 0 off (scheduler decides), 1-6 EE/VU/GS priority orders,
 	 *  7 Performance Cores. Read when the VM boots — set it before runVMThread. */
 	public static native void setAffinityMode(int mode);
+
+	/**
+	 * Whether the IOP thread setting should start on for this device (IopThread::DefaultOnForHost in the core): the
+	 * performance tier is two or three cores and the core would run the thread. mtvu is the MTVU setting, which counts
+	 * one more thread. Callable before the VM exists.
+	 */
+	public static native boolean iopThreadDefaultOn(boolean mtvu);
 	public static native void renderPreloading(int value);
 
 	/** Flip texture dumping on/off live (PCSX2's ToggleTextureDumping hotkey).
@@ -972,8 +1137,31 @@ public class NativeApp {
 	// resume rebuild). Set true right before pauseForOverlay's pause(); resume()
 	// clears it. See native setOutputPauseSuppressed / SPU2::SetOutputPauseSuppressed.
 	public static native void setOutputPauseSuppressed(boolean suppressed);
+	// From the activity's onStop (true) and onStart (false). Out of sight, a paused game lets go of
+	// the audio device even across an overlay pause, and the paused CPU thread stops polling.
+	public static native void setAppBackgrounded(boolean backgrounded);
 	public static native void shutdown();
 	public static native boolean hasActiveVM();
+
+	// ---- Remote play (com.armsx2.remoteplay; core side in cpp/remote_play.cpp) ----
+	// The running game's frames and sound for the stream to a friend's device, pulled by the app's
+	// streaming threads (RemotePlayFrames, RemotePlayHost) so nothing calls into Java from the GS or
+	// SPU2 threads. Same calls and meanings as ARMSX3's.
+	public static native boolean remotePlayStart(int maxWidth, int maxHeight);
+	public static native void remotePlayStop();
+	public static native int remotePlayPollVideo(java.nio.ByteBuffer buffer, int[] info, int timeoutMs);
+	public static native int remotePlayPollAudio(java.nio.ByteBuffer buffer, int capFrames, int timeoutMs);
+	public static native boolean remotePlayCounters(int[] out);
+	public static native long remotePlayImportFrame(int slot, int texture);
+	public static native void remotePlayDestroyImage(long image);
+	public static native void remotePlayReleaseFrame(int slot, int seq);
+	public static native void remotePlaySetHardware(boolean enabled);
+	public static native boolean remotePlayPaused();
+	// The host's router, asked to let the friend in for the session (UPnP): this device's address on
+	// the router's network or null, then the router's public "address:port" for a local UDP port or null.
+	public static native String remotePlayUpnpPrepare();
+	public static native String remotePlayUpnpMap(int internalPort, int externalHint, int leaseSeconds);
+	public static native void remotePlayUpnpUnmap(int externalPort);
 
 	/** Persist the Vulkan pipeline cache to disk so cold restarts don't have
 	 *  to recompile every TFX pipeline. No-op for OpenGL (its cache flushes
@@ -1007,12 +1195,16 @@ public class NativeApp {
 	 * Returns null if the file isn't a valid BIOS image.
 	 */
 	public static native BiosInfo getBiosInfoFromFd(int fd);
+	/** Whether the file is a PS1 BIOS. Takes ownership of fd, like getBiosInfoFromFd. */
+	public static native boolean isPs1BiosFromFd(int fd);
 
 	/**
 	 * Read enough of a PS2 disc image to extract its serial (e.g.
 	 * "SLUS-20312"). Walks the ISO9660 directory to find SYSTEM.CNF and
-	 * parses the BOOT2 line. Handles flat ISO/raw-sector images and CHDs;
-	 * CSO/ZSO/GZ still return null and the caller falls back to filename
+	 * parses the BOOT2 line. Handles flat ISO/raw-sector images, CHDs and
+	 * gzip images; gzip has no random access, so reaching a SYSTEM.CNF far
+	 * into the image inflates everything before it and can take seconds.
+	 * CSO/ZSO still return null and the caller falls back to filename
 	 * parsing. fd is consumed (closed by native).
 	 */
 	public static native String getGameSerialFromFd(int fd);
@@ -1043,6 +1235,11 @@ public class NativeApp {
 	 *  the card. The counter only ticks down while the VM runs, so it does NOT clear while paused. */
 	public static native boolean isMemcardBusy();
 	public static native boolean loadStateFromSlot(int slot);
+	/** Why the core refused the last state load (loadStateFromSlot, loadStateFromFile, loadAutosaveState,
+	 *  loadAutosaveStateAt), in the core's English; empty when the core did not refuse it. */
+	public static native String getLastStateLoadError();
+	/** 1 = loaded, 0 = transient refusal (retry), -1 = permanent failure. */
+	public static native int loadStateFromFile(String path);
 	public static native String getGamePathSlot(int slot);
 	public static native byte[] getImageSlot(int slot);
 	public static native byte[] getSaveStateImage(String path);
@@ -1059,9 +1256,9 @@ public class NativeApp {
 	// in the savestate folder (see VMManager::SAVESTATE_SLOT_AUTOSAVE) so the
 	// numbered slots 0-9 stay user-controlled. saveAutosaveState is called
 	// from the in-game "Save State And Exit" menu; hasAutosaveState gates
-	// the load picker's autosave tile. That file is the newest autosave: saving moves the ones
-	// before it a place older, keeping `keep` (1-5) in all; the *At(n) calls reach the n-th newest
-	// (1 = the newest, 2 the one before it...) for the picker's tiles, null / false when there is none.
+	// the load picker's autosave tile. That file is the newest autosave: saving shifts the older
+	// ones back a place, keeping `keep` (1-5) in all. The *At(n) calls reach the n-th newest
+	// (1 = the newest) for the picker's tiles, null / false when there is none.
 	public static native boolean saveAutosaveState(int keep);
 	public static native boolean loadAutosaveState();
 	public static native boolean hasAutosaveState();

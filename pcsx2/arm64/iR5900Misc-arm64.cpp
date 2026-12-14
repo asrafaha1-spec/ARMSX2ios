@@ -112,6 +112,19 @@ void recSYSCALL()
 			s_nBlockCycles += 5650;
 			return;
 		}
+
+		// A constant call number the interpreter has no case for: it reads only
+		// $v1, writes no GPR, and raises the exception (cpuException writes
+		// CP0 and pc only). So store $v1 plus the caller-saved pins instead of
+		// all nine, and reload only the caller-saved ones. The interpreter
+		// derives the number as -$v1 when $v1 is negative; match it.
+		const s32 v1 = g_cpuConstRegs[3].SL[0];
+		const u8 call = v1 < 0 ? static_cast<u8>(0u - static_cast<u32>(v1)) : g_cpuConstRegs[3].UC[0];
+		if (Interp::SyscallReadsOnlyCallNumber(call))
+		{
+			recBranchCallNoGprWrite(Interp::SYSCALL, 1u << 3);
+			return;
+		}
 	}
 	recBranchCall(Interp::SYSCALL);
 }
@@ -190,9 +203,15 @@ static void recVBC2F()
 		SaveBranchState();
 		recompileNextInstruction(true, false);
 	}
+	// Both arms charge the full accrual: SetBranchImm's scaleblockcycles_clear
+	// consumes s_nBlockCycles, and the swapped path has no LoadBranchState to
+	// restore it.
+	const u32 fork_cycles = s_nBlockCycles;
 	SetBranchImm(branchTo);
 
 	recBindBC2Label();
+	s_nBlockCycles = fork_cycles;
+	recEeIssueForkRestored();
 
 	if (!swap)
 	{
@@ -215,9 +234,15 @@ static void recVBC2T()
 		SaveBranchState();
 		recompileNextInstruction(true, false);
 	}
+	// Both arms charge the full accrual: SetBranchImm's scaleblockcycles_clear
+	// consumes s_nBlockCycles, and the swapped path has no LoadBranchState to
+	// restore it.
+	const u32 fork_cycles = s_nBlockCycles;
 	SetBranchImm(branchTo);
 
 	recBindBC2Label();
+	s_nBlockCycles = fork_cycles;
+	recEeIssueForkRestored();
 
 	if (!swap)
 	{
@@ -306,9 +331,10 @@ static void recVCallmsImpl(void (*func)())
 {
 	iFlushCall(FLUSH_INTERPRETER);
 
-	u32 cycles = scaleblockcycles_clear();
+	u32 cycles = scaleblockcycles_clear(EeChargeForm::AddImm12);
 	if (cycles != 0)
 		armAsm->Add(RECCYCLE, RECCYCLE, cycles);
+	recEeNoteChargeSite(EeChargeSite::Vcallms);
 
 	armFlushCycleDelta();
 	armFlushEEClobberedPins(); // lazy-dirty seam: pairs with the reload below
