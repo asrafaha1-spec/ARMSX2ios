@@ -1,0 +1,1055 @@
+    |                                                                                                                     |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                                                                     |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                                                                     |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                                             |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                                                             |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                                                             |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                                     |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                                 |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                              |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                                              |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                                              |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                       |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                                       |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                                       |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                      |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                                      |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                                      |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                    |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                                    |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                                    |- error: 'post()' is only available in iOS 17.0 or newer
+    |                                                                                    |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                                |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                                |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                                |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                               |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                               |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                               |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                              |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                             |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                             |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                             |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                          |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                          |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                          |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                         |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                        |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                        |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                        |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                      |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                      |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                      |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                   |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                   |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                   |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                  |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                  |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                  |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                                 |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                                 |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                                 |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                               |- error: 'replace' is only available in iOS 17.0 or newer
+    |                                                           |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                         `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                                                         |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                        |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                        |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                        |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                       |- error: 'replace' is only available in iOS 17.0 or newer
+    |                                                      `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                                                    |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                                    |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                                    |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                  |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                 |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                                 |- error: 'symbolEffect(_:options:)' is only available in iOS 17.0 or newer
+    |                                               |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                               |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                               |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                             |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                            |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                          |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                         |- error: 'symbolEffect' is only available in iOS 17.0 or newer
+    |                                         |- error: 'symbolEffect(_:options:)' is only available in iOS 17.0 or newer
+    |                                        |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                       |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                      |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                     |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                    `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                                    |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                    |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                    |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                   |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                  |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                 |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                 |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                 |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |                                 |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                                `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                                |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                                |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                                |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                               |- error: 'AccessibilityNotification' is only available in iOS 17.0 or newer
+    |                               |- error: 'named' is only available in iOS 17.0 or newer
+    |                               |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                              |- error: 'focusable' is only available in iOS 17.0 or newer
+    |                              |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                             `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                             |- error: 'circle' is only available in iOS 17.0 or newer
+    |                             |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                            |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                            |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                            |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                           |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                           |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                           |- error: 'named' is only available in iOS 17.0 or newer
+    |                           |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                          |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                          |- error: 'bounce' is only available in iOS 17.0 or newer
+    |                          |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                          |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |                          |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                         `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                         |- error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+    |                         |- error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+    |                         |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                        `- error: 'AnimationContext' is only available in iOS 17.0 or newer
+    |                        |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                        |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                        |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                       `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                       |- error: 'Bindable' is only available in iOS 17.0 or newer
+    |                       |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |                       |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                      |- error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+    |                      |- error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+    |                      |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |                      |- error: 'scrollTargetLayout(isEnabled:)' is only available in iOS 17.0 or newer
+    |                      |- error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+    |                      |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                      |- error: 'symbolEffect(_:options:value:)' is only available in iOS 17.0 or newer
+    |                     |- error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+    |                     |- error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+    |                    `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                   |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+    |                  |- error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+    |                  |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |                  |- error: 'scrollBounceBehavior(_:axes:)' is only available in iOS 16.4 or newer
+    |                 `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |                 |- error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+    |                 |- error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+    |                 |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |                |- error: 'init(_:)' is only available in iOS 17.0 or newer
+    |              |- error: 'contentMargins(_:_:for:)' is only available in iOS 17.0 or newer
+    |              |- error: 'coordinateSpace' is only available in iOS 17.0 or newer
+    |              |- error: 'focusable' is only available in iOS 17.0 or newer
+    |              |- error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+    |              |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |              |- error: 'presentationBackground' is only available in iOS 16.4 or newer
+    |              |- error: 'scrollBounceBehavior(_:axes:)' is only available in iOS 16.4 or newer
+    |             `- error: 'Observable()' is only available in iOS 17.0 or newer
+    |             |- error: 'MagnifyGesture' is only available in iOS 17.0 or newer
+    |          `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+    |          |- error: 'buttonRepeatBehavior' is only available in iOS 17.0 or newer
+    |          |- error: 'contentMargins(_:_:for:)' is only available in iOS 17.0 or newer
+    |          |- error: 'coordinateSpace' is only available in iOS 17.0 or newer
+    |          |- error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+    |          |- error: 'navigationDestination(item:destination:)' is only available in iOS 17.0 or newer
+    |          |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |          |- error: 'presentationBackground' is only available in iOS 16.4 or newer
+    |          |- error: 'scrollBounceBehavior(_:axes:)' is only available in iOS 16.4 or newer
+    |         `- error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+    |         |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+    |         |- error: setter for 'settings' is only available in iOS 17.0 or newer
+    |      `- error: 'Bindable' is only available in iOS 17.0 or newer
+    |      `- error: 'init(wrappedValue:)' is only available in iOS 17.0 or newer
+    |      `- error: 'Observable()' is only available in iOS 17.0 or newer
+    |      `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+    |   |                                                                      `- error: 'ObservationRegistrar' is only available in iOS 17.0 or newer
+    |   |          `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+    |   |      `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+    |   |  `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+    |  `- error: 'Observable()' is only available in iOS 17.0 or newer
+    |  |      `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+    |  |  `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+    |  |  `- error: 'ObservationTracked()' is only available in iOS 17.0 or newer
+   |                        |- error: 'Bindable' is only available in iOS 17.0 or newer
+   |                        |- error: 'init(_:)' is only available in iOS 17.0 or newer
+   |                        |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+   |                       |- error: 'Bindable' is only available in iOS 17.0 or newer
+   |                       |- error: 'init(_:)' is only available in iOS 17.0 or newer
+   |                       |- error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+   |                  |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+   |              |- error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+   |              |- error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+   |          `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+   |      `- error: 'Observable()' is only available in iOS 17.0 or newer
+   |      `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+   |   |                                                                      `- error: 'ObservationRegistrar' is only available in iOS 17.0 or newer
+   |   |          `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+   |   |  `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+   |  `- error: 'Observable()' is only available in iOS 17.0 or newer
+   |  |      `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+   |  |  `- error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+   |  |  `- error: 'ObservationTracked()' is only available in iOS 17.0 or newer
+macro expansion @Observable:1:2: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+macro expansion @Observable:1:2: error: 'ObservationTracked()' is only available in iOS 17.0 or newer
+macro expansion @Observable:1:70: error: 'ObservationRegistrar' is only available in iOS 17.0 or newer
+macro expansion @ObservationTracked:1:2: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+macro expansion @ObservationTracked:3:10: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+macro expansion @ObservationTracked:3:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+macro expansion @ObservationTracked:4:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+macro expansion @ObservationTracked:5:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/App/AppState.swift:47:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/App/AppState.swift:8:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/App/ControllerPrompt.swift:11:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/App/ControllerPrompt.swift:57:9: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBar.swift:288:18: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBar.swift:44:26: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBar.swift:51:26: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:11:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:60:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:60:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:60:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:61:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:61:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:61:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:68:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:68:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:68:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:69:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:69:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:69:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:76:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:76:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:76:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:77:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:77:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:77:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:8:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:84:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:84:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:84:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:85:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:85:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:85:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:92:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:92:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:92:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:93:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:93:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabBarAppearance.swift:93:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabView.swift:17:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/MenuTabView.swift:25:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/App/MenuTabView.swift:410:36: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/App/RootLifecycleModifier.swift:64:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootLifecycleModifier.swift:71:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootLifecycleModifier.swift:75:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootLifecycleModifier.swift:79:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootLifecycleModifier.swift:82:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootLifecycleModifier.swift:85:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootLifecycleModifier.swift:94:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootView.swift:17:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootView.swift:326:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/RootView.swift:341:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/SafeAreaProtectedMenuTabContent.swift:48:18: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/App/SwiftUIHost.swift:536:33: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/AppearanceBackgroundSections.swift:57:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/AppearanceBackgroundSections.swift:89:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/AppearanceInterfaceSections.swift:88:26: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Appearance/AppearanceInterfaceSections.swift:88:26: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/AppearanceInterfaceSections.swift:88:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Appearance/AppearanceSettingsView.swift:291:10: error: 'contentMargins(_:_:for:)' is only available in iOS 17.0 or newer
+Swift/Appearance/AppearanceSettingsView.swift:337:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Appearance/AppearanceSettingsView.swift:380:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/ARMSX2LogoStore.swift:26:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/BackgroundSourcePicker.swift:33:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/Dynamic/DynamicBackgroundPresentation.swift:231:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/Dynamic/DynamicBackgroundSettingsControls.swift:21:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/Dynamic/DynamicColours.swift:186:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Appearance/Backgrounds/Dynamic/DynamicColours.swift:189:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/Dynamic/DynamicColours.swift:245:18: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/Dynamic/DynamicParticleSettingsControls.swift:35:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/Dynamic/FaceButtonsBackground.swift:130:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/Backgrounds/MenuBackgroundSupport.swift:502:29: error: 'circle' is only available in iOS 17.0 or newer
+Swift/Appearance/GameCoverThemePreview.swift:26:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Appearance/GameCoverThemePreview.swift:32:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/GameCoverThemePreview.swift:33:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/GameCoverThemePreview.swift:34:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:101:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:102:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:103:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:104:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:105:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:106:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:107:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:108:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:109:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:110:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:111:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:112:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:113:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:114:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:115:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:116:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:117:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:118:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:119:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:120:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:121:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:122:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:123:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:124:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:125:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:126:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:28:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:97:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:98:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuAudioPackManager.swift:99:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuThemePresetShortcutOverlay.swift:122:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuThemePresetShortcutOverlay.swift:15:24: error: 'AnimationContext' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuThemePresetShortcutOverlay.swift:152:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuThemePresetShortcutOverlay.swift:167:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/MenuThemePresetShortcutOverlay.swift:183:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Appearance/MenuThemePresetShortcutOverlay.swift:54:16: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryStore.swift:357:13: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryStore.swift:366:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryStore.swift:367:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryStore.swift:370:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryView.swift:100:10: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Appearance/ThemeGalleryView.swift:110:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryView.swift:115:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryView.swift:123:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryView.swift:146:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Appearance/ThemeGalleryView.swift:236:17: error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+Swift/Appearance/ThemeGalleryView.swift:236:17: error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+Swift/Cheats/CheatsControllerFocus.swift:16:14: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Cheats/CheatsPatchesManagerView.swift:196:17: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Cheats/PatchStore.swift:13:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerButtons.swift:372:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerButtons.swift:373:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerButtons.swift:426:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerButtons.swift:427:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:125:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:126:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:196:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:197:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:218:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:219:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:243:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:244:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:283:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:284:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:303:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:304:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:320:22: error: 'fill(_:style:)' is only available in iOS 17.0 or newer
+Swift/Controls/ControllerGlyphs.swift:321:22: error: 'stroke(_:lineWidth:antialiased:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:148:28: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:148:28: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:148:28: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:156:27: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:156:27: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:156:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:161:32: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:161:32: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:161:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:170:27: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:170:27: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:170:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:175:32: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:175:32: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:175:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:189:28: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:189:28: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:189:28: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:273:27: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:273:27: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:273:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:278:27: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:278:27: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:278:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:283:27: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:283:27: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:283:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:288:27: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:288:27: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:288:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:643:72: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:643:72: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:643:72: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:651:32: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:651:32: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/GamepadSettingsView.swift:651:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditor.swift:57:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditor.swift:92:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditor.swift:93:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditor.swift:94:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditor.swift:95:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorCanvas.swift:44:13: error: 'MagnifyGesture' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorCanvas.swift:50:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorCanvas.swift:53:10: error: 'coordinateSpace' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorCanvas.swift:53:27: error: 'named' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorPanel.swift:212:10: error: 'buttonRepeatBehavior' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:134:14: error: 'coordinateSpace' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:134:31: error: 'named' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:137:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:141:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:156:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:159:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:164:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:165:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:198:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Controls/PadEditorView.swift:280:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:304:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadEditorView.swift:331:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Controls/PadLayoutPresetStore.swift:202:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Controls/PadLayoutPresetStore.swift:220:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/PadLayoutStore.swift:156:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Controls/SkinBrowserView.swift:149:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Controls/VirtualControllerView.swift:94:29: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Controls/VirtualPadCustomSkinSection.swift:21:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadCustomSkinSection.swift:21:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadCustomSkinSection.swift:21:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:102:52: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:102:52: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:102:52: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:111:86: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:111:86: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:111:86: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:112:84: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:112:84: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:112:84: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:113:87: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:113:87: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:113:87: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:114:94: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:114:94: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:114:94: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:131:79: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:131:79: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:131:79: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:133:56: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:133:56: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:133:56: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:142:27: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:142:27: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:142:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:76:47: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:76:47: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:76:47: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:81:109: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:81:109: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:81:109: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:86:80: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:86:80: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:86:80: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:87:80: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:87:80: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:87:80: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:92:79: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:92:79: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:92:79: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:97:87: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:97:87: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadSettingsView.swift:97:87: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadTouchActionController.swift:71:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadTouchActionController.swift:87:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadTouchActionController.swift:88:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadTouchActionController.swift:89:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/VirtualPadTouchActionController.swift:90:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/VPadSkinImportFlow.swift:41:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Controls/VPadSkinImportFlow.swift:44:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/VPadSkinImportFlow.swift:45:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/VPadSkinImportFlow.swift:46:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Controls/VPadSkinLibraryStore.swift:38:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Diagnostics/ReportSheet.swift:141:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Diagnostics/ReportSheet+Attachments.swift:137:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Diagnostics/ReportSheet+Attachments.swift:14:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/EmulatorBridge.swift:81:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/EmulatorBridge.swift:85:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/EmulatorBridge.swift:86:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/EmulatorBridge.swift:87:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/EmulatorBridge.swift:88:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/EmulatorBridge.swift:90:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:13:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:53:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:54:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:55:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:59:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:60:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:61:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/FrameTimeDynamicResolutionController.swift:62:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayFeedback.swift:7:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayOverlayHost.swift:104:33: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayOverlayHost.swift:104:33: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayOverlayHost.swift:104:33: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayOverlayHost.swift:377:17: error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayOverlayHost.swift:377:17: error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayOverlayModel.swift:16:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayShortcutCoordinator.swift:7:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayToastOverlays.swift:32:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameplayToastOverlays.swift:36:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameScreenToasts.swift:122:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameScreenToasts.swift:19:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameScreenView.swift:116:25: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Gameplay/GameScreenView.swift:609:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameScreenView.swift:612:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameSession.swift:103:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameSession.swift:104:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameSession.swift:105:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameSession.swift:107:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameSession.swift:108:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameSession.swift:61:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/GameSession.swift:72:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Gameplay/QuickMenuView.swift:183:18: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/QuickMenuView.swift:192:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:111:6: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:111:6: error: 'init(wrappedValue:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:122:59: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:124:97: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:131:73: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:146:80: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:148:97: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:149:78: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:151:101: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:174:9: error: setter for 'settings' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:251:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateCards.swift:57:22: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateSlots.swift:238:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateSlots.swift:278:31: error: 'AccessibilityNotification' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStateSlots.swift:278:84: error: 'post()' is only available in iOS 17.0 or newer
+Swift/Gameplay/SaveStatesPanel.swift:173:23: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Gameplay/SpeedControlPanel.swift:119:9: error: setter for 'settings' is only available in iOS 17.0 or newer
+Swift/Gameplay/SpeedControlPanel.swift:34:57: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Gameplay/SpeedControlPanel.swift:7:6: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Gameplay/SpeedControlPanel.swift:7:6: error: 'init(wrappedValue:)' is only available in iOS 17.0 or newer
+Swift/Library/BIOSLibraryState.swift:27:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/BIOSLibraryState.swift:34:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/BIOSLibraryState.swift:35:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/BIOSLibraryState.swift:36:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/BIOSListView.swift:209:57: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Library/BIOSListView.swift:25:17: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Library/BIOSListView.swift:44:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Library/BIOSListView.swift:650:14: error: 'focusable' is only available in iOS 17.0 or newer
+Swift/Library/BIOSListView.swift:651:14: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Library/CoverStore.swift:30:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/ExternalGameLibrary.swift:14:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/FileImportHandler.swift:10:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:11:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:282:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:282:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:282:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:283:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:283:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:283:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:291:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:291:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:291:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:292:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:292:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:292:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:300:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:300:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:300:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:301:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:301:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:301:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:309:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:309:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:309:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:310:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:310:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:310:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:318:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:318:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:318:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:319:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:319:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:319:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:327:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:327:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:327:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:328:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:328:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:328:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:336:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:336:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:336:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:337:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:337:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:337:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:345:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:345:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:345:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:346:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:346:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:346:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:354:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:354:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:354:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:355:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:355:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:355:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:362:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:362:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:362:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:363:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:363:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:363:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:370:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:370:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:370:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:371:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:371:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:371:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:378:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:378:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:378:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:379:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:379:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:379:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:386:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:386:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:386:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:387:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:387:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:387:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:394:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:394:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:394:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:395:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:395:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:395:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:402:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:402:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:402:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:403:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:403:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:403:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:410:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:410:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:410:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:411:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:411:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:411:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:418:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:418:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:418:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:419:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:419:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:419:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:426:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:426:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:426:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:427:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:427:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:427:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:434:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:434:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:434:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:435:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:435:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:435:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:442:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:442:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:442:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:443:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:443:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:443:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:450:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:450:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:450:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:451:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:451:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:451:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:458:23: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:458:23: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:458:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:459:24: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:459:24: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:459:24: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryAppearance.swift:8:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerCoordinator.swift:10:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerCoordinator.swift:61:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerCoordinator.swift:79:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerCoordinator.swift:80:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerCoordinator.swift:81:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerCoordinator.swift:82:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerCoordinator.swift:83:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:107:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:109:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:110:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:111:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:112:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:113:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:114:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:115:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:116:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:261:20: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Library/GameLibraryControllerFocus.swift:279:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:305:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:308:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:383:18: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:44:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:445:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:508:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:7:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryControllerFocus.swift:86:14: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryCoverFlowLayout.swift:113:22: error: 'scrollTargetLayout(isEnabled:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryCoverFlowLayout.swift:145:18: error: 'scrollBounceBehavior(_:axes:)' is only available in iOS 16.4 or newer
+Swift/Library/GameLibraryCoverFlowLayout.swift:326:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryCoverFlowLayout.swift:340:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryCoverFlowLayout.swift:391:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryGridCards.swift:424:41: error: 'symbolEffect' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryGridCards.swift:425:22: error: 'symbolEffect(_:options:value:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryGridCards.swift:426:26: error: 'bounce' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryLayouts.swift:110:14: error: 'contentMargins(_:_:for:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryLayouts.swift:115:14: error: 'scrollBounceBehavior(_:axes:)' is only available in iOS 16.4 or newer
+Swift/Library/GameLibraryLayouts.swift:284:14: error: 'contentMargins(_:_:for:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryLayouts.swift:287:14: error: 'scrollBounceBehavior(_:axes:)' is only available in iOS 16.4 or newer
+Swift/Library/GameLibraryLayouts.swift:432:10: error: 'contentMargins(_:_:for:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryLayouts.swift:435:10: error: 'scrollBounceBehavior(_:axes:)' is only available in iOS 16.4 or newer
+Swift/Library/GameLibraryLayouts.swift:488:14: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryModel.swift:76:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryModel.swift:81:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryModel.swift:82:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryNowRunningCards.swift:150:41: error: 'symbolEffect(_:options:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryNowRunningCards.swift:150:55: error: 'replace' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryNowRunningCards.swift:238:41: error: 'symbolEffect(_:options:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryNowRunningCards.swift:238:55: error: 'replace' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryNowRunningCards.swift:38:49: error: 'symbolEffect(_:options:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryNowRunningCards.swift:38:63: error: 'replace' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryToolbar.swift:88:34: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryToolbar.swift:9:6: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Library/GameLibraryToolbar.swift:9:6: error: 'init(wrappedValue:)' is only available in iOS 17.0 or newer
+Swift/Library/GameListView.swift:191:32: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Library/InitialContentBootstrap.swift:7:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityExplicitTargetModifier.swift:242:30: error: 'focusable' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:133:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:155:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:204:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:205:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:206:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:207:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:213:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:214:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:215:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:216:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:217:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:218:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:219:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:220:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:221:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:222:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:223:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:224:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:225:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:226:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:227:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:228:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:229:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:230:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:231:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:232:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:233:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:234:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:235:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:236:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:237:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:238:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:240:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:241:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:242:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:243:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:244:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:245:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:247:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:248:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:249:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:250:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:251:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:252:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:254:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:255:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:257:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:258:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:259:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:260:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:261:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:262:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:264:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:265:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:266:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:267:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:269:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:270:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:272:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:273:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:274:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:276:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:277:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:278:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:279:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:280:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:281:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:282:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:283:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:284:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigation.swift:286:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigationModifier.swift:335:9: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Navigation/ControllerAccessibilityNavigationModifier.swift:400:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigationModifier.swift:403:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigationModifier.swift:408:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityNavigationModifier.swift:411:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityTargetOrderModifier.swift:16:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityTargetOrderModifier.swift:22:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityTargetOrderModifier.swift:23:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerAccessibilityTargetOrderModifier.swift:24:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerGameContextMenu.swift:218:14: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerGameContextMenu.swift:263:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerGameContextMenu.swift:333:10: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationAlert.swift:647:22: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationAnimatedOrbField.swift:101:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationAnimatedOrbField.swift:104:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationAnimatedOrbField.swift:108:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationAnimatedOrbField.swift:113:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationAnimatedOrbField.swift:118:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationAnimatedOrbField.swift:121:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationOrbField.swift:257:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationOrbField.swift:270:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationOrbField.swift:283:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerNavigationOrbOverlayHostModifier.swift:87:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerToolbarFocusVisualModifier.swift:24:14: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Navigation/ControllerToolbarFocusVisualModifier.swift:89:18: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:112:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:116:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:195:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:196:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:197:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:198:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:199:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:200:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:201:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:202:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:205:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:210:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:214:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:217:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:218:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:219:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:222:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:225:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:228:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:229:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:230:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:233:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:235:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:236:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:237:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:238:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:241:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:242:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:245:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:248:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:249:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:250:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:251:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:253:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:254:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:255:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:256:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:257:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:258:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:259:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:260:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:261:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/MenuControllerInputRouter.swift:262:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysFullQwertyKeyboard.swift:638:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysGridKeyboard.swift:355:10: error: 'buttonRepeatBehavior' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysGridKeyboard.swift:465:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysKeyboardHost.swift:152:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysOrbitalOrbField.swift:132:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysOrbitalOrbField.swift:147:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysOrbitalOrbField.swift:150:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysOrbitalOrbField.swift:177:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/OrbitKeys/OrbitKeysSettings.swift:40:22: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Navigation/StopGameConfirmation.swift:239:10: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Settings/AudioSettingsView.swift:110:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/MemoryCardSettingsView.swift:46:18: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/MemoryCardSettingsView.swift:61:18: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:140:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:32:77: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:32:77: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:32:77: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:54:74: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:54:74: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:54:74: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:65:70: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:65:70: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:65:70: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:73:36: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:73:36: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:73:36: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:79:66: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:79:66: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:79:66: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:81:65: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:81:65: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:81:65: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:94:117: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:94:117: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:94:117: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:94:67: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:94:67: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:94:67: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:95:117: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:95:117: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:95:117: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:95:67: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:95:67: error: 'init(_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NetworkSettingsView.swift:95:67: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/NumberRow.swift:246:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/NumberRow.swift:250:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:100:37: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:101:33: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:102:37: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:103:31: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:104:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:105:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:106:35: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:107:34: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:108:34: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:109:36: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:110:35: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:111:35: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:112:35: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:113:44: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:114:36: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:115:34: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:116:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:117:35: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:127:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:128:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:129:28: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:131:39: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:138:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:139:45: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:140:50: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:141:49: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:142:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:150:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:152:39: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:153:34: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:154:31: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:155:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:156:39: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:157:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:158:37: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:159:36: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:165:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:166:25: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:167:19: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:168:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:170:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:172:23: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:174:25: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:175:25: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:176:25: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:177:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:178:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:179:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:180:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:181:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:205:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:217:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:218:25: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:219:37: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:220:27: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:228:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:229:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:230:40: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:231:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:232:33: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:241:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:242:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:243:33: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:55:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:56:38: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:57:39: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:58:28: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:69:22: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:70:40: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:73:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:74:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:75:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:76:31: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:77:33: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:78:31: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:79:28: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:8:6: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:8:6: error: 'init(wrappedValue:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:80:33: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:81:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:82:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:83:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:84:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:85:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:86:37: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:87:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:88:37: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:89:29: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:9:6: error: 'Bindable' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:9:6: error: 'init(wrappedValue:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:90:36: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:91:28: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:92:34: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:93:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:94:26: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:95:30: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:96:32: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:97:42: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:98:40: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryDetail.swift:99:42: error: 'subscript(dynamicMember:)' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryList.swift:43:22: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameCategoryList.swift:92:22: error: 'focusEffectDisabled' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameLivePreviewSession.swift:29:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameSettingsControllerCoordinator.swift:67:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameSettingsDraft.swift:7:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/PerGame/PerGameSettingsPanel.swift:210:23: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Settings/RetroAchievementsSettingsView.swift:524:14: error: 'presentationBackground' is only available in iOS 16.4 or newer
+Swift/Settings/SettingsRootView.swift:180:54: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Settings/SettingsStore.swift:12:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:13:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:14:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:15:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:16:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:17:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:18:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:19:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:20:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStore.swift:8:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreAppearance.swift:9:6: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreController.swift:11:10: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreController.swift:112:10: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreController.swift:113:10: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreController.swift:9:6: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreDynamicThumbsticks.swift:8:6: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreNetwork.swift:10:10: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Settings/SettingsStoreNetwork.swift:8:6: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Settings/StorageSettingsView.swift:327:21: error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+Swift/Settings/StorageSettingsView.swift:327:21: error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+Swift/Settings/StorageSettingsView.swift:456:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/StorageSettingsView.swift:459:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/StorageSettingsView.swift:61:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Settings/UIFrameRateSettings.swift:208:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderPresetBrowserView.swift:114:10: error: 'navigationDestination(item:destination:)' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderPresetBrowserView.swift:319:17: error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderPresetBrowserView.swift:319:17: error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderWorkspaceModel.swift:22:2: error: 'Observable()' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderWorkspaceModel.swift:30:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderWorkspaceModel.swift:31:6: error: 'ObservationIgnored()' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderWorkspaceView.swift:208:14: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
+Swift/Shaders/ShaderWorkspaceView.swift:62:17: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
+Swift/Textures/TexturePacksView.swift:71:25: error: 'ContentUnavailableView' is only available in iOS 17.0 or newer
+Swift/Textures/TexturePacksView.swift:71:25: error: 'init(_:systemImage:description:)' is only available in iOS 17.0 or newer
+Swift/Textures/TexturePacksView.swift:89:10: error: 'onChange(of:initial:_:)' is only available in iOS 17.0 or newer
